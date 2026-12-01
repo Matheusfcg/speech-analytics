@@ -854,8 +854,14 @@ function gerar(scroll){
   const PAD=28,TOPH=84,GAP=18,CW=414,CP=18,IND=30;
   const rowH=anyD?62:42,CHEAD=78,SECH=36,SECGAP=12;
   cols.forEach(c=>{c.bodyH=c.secs.reduce((s,sc,i)=>s+(i?SECGAP:0)+SECH+sc.n*rowH,0);c.cardH=CHEAD+c.bodyH+14});
-  const cardH=Math.max(...cols.map(c=>c.cardH));
-  const NC=cols.length,inner=CW*NC+GAP*(NC-1),W=Math.max(PAD*2+inner,820),OX=Math.round((W-inner)/2),K=2;
+  /* Móvel em duas linhas: CRC Móvel, Pré, Pós e Controle em cima; Retenção Pós, Retenção Controle e Ouvidoria embaixo */
+  const R2=new Set(["retpos","retctrl","ouv"]);
+  const ROWS=(SEG==="movel"?[cols.filter(c=>!R2.has(c.b.k)),cols.filter(c=>R2.has(c.b.k))]:[cols]).filter(r=>r.length);
+  const RGAP=22,rowW=r=>CW*r.length+GAP*(r.length-1),inner=Math.max(...ROWS.map(rowW));
+  const W=Math.max(PAD*2+inner,820),K=2;
+  let ry0=TOPH+PAD*0.75|0;
+  ROWS.forEach(r=>{const h=Math.max(...r.map(c=>c.cardH)),ox=Math.round((W-rowW(r))/2);r.forEach((c,i)=>{c.X=ox+i*(CW+GAP);c.Y=ry0});ry0+=h+RGAP});
+  const cardH=ry0-RGAP-(TOPH+PAD*0.75|0);
   const now=new Date();
   const footL="% = valor da categoria ÷ interações do arquivo de DDD  ·  medidor de 0 a 100%"+(anyD?"  ·  DDD: 3 principais por motivo":"");
   const footR=segName+"  ·  gerado em "+now.toLocaleDateString("pt-BR")+" "+now.toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"});
@@ -890,7 +896,7 @@ function gerar(scroll){
 
   /* cards */
   cols.forEach((col,ci)=>{
-    const X=OX+ci*(CW+GAP),Y=TOPH+PAD*0.75|0;
+    const X=col.X,Y=col.Y;
     x.save();x.shadowColor=TH.sh;x.shadowBlur=14;x.shadowOffsetY=3;
     const cardH=col.cardH,bodyH=col.bodyH,secs=col.secs;
     rr(x,X,Y,CW,cardH,12);x.fillStyle="#fff";x.fill();x.restore();
