@@ -542,7 +542,9 @@ const ALLBOL=[
   {k:"pre",    seg:"m", t:"PRÉ-PAGO",          tab:"Pré-pago",  re:/pre ?pago|\bpre\b/},
   {k:"pos",    seg:"m", t:"PÓS-PAGO",          tab:"Pós-pago",  re:/pos ?pago|\bpos\b/},
   {k:"ctrl",   seg:"m", t:"CONTROLE",          tab:"Controle",  re:/controle|\bctrl\b/},
-  {k:"ret",    seg:"rm",t:"RETENÇÃO",          tab:"Retenção",  re:/reten|\bret\b/},
+  {k:"ret",    seg:"r", t:"RETENÇÃO",          tab:"Retenção",  re:/reten|\bret\b/},
+  {k:"retpos", seg:"m", t:"RETENÇÃO PÓS",      tab:"Retenção Pós",      re:/(reten|\bret\b).*\bpos\b|\bpos\b.*(reten|\bret\b)/,pri:true},
+  {k:"retctrl",seg:"m", t:"RETENÇÃO CONTROLE", tab:"Retenção Controle", re:/(reten|\bret\b).*(controle|\bctrl\b)|(controle|\bctrl\b).*(reten|\bret\b)/,pri:true},
   {k:"ouv",    seg:"rm",t:"OUVIDORIA",         tab:"Ouvidoria", re:/ouvid|\bouv\b/,multi:true}
 ];
 let BOL=ALLBOL.filter(b=>b.seg.includes("r"));
@@ -555,8 +557,10 @@ const stem=f=>keyStr(f.name).replace(/\bddd\b/g,"").replace(/\s+/g," ").trim();
 function partOf(f){const s=keyStr(f.name+" "+(f.r&&f.r.meta.title||""));return/\bpos\b|controle/.test(s)?"Pós e Controle":/\bpre\b/.test(s)?"Pré":null}
 /* Ouvidoria: "Ouvidoria"/"OUV" no nome ou no título; no Móvel, "Pós e Controle" juntos também (os cards Pós-pago e Controle são separados) */
 const isOuv=s=>/ouvid|\bouv\b/.test(s)||(SEG==="movel"&&((/\bpos\b/.test(s)&&/controle/.test(s))||(/\bpre\b/.test(s)&&!/pago/.test(s))));
-function keyIn(s){if(isOuv(s))return"ouv";const b=BOL.find(b=>!b.multi&&b.re.test(s));return b?b.k:null}
-const keyByName=f=>{const n=keyStr(f.name),t=keyStr(f.r&&f.r.meta.title||"");return isOuv(n)||isOuv(t)?"ouv":keyIn(n)};
+/* Retenção Pós / Retenção Controle (Móvel) vêm antes de Pós-pago, Controle e Ouvidoria */
+const keyPri=s=>{const b=BOL.find(b=>b.pri&&b.re.test(s));return b?b.k:null};
+function keyIn(s){const p=keyPri(s);if(p)return p;if(isOuv(s))return"ouv";const b=BOL.find(b=>!b.multi&&b.re.test(s));return b?b.k:null}
+const keyByName=f=>{const n=keyStr(f.name),t=keyStr(f.r&&f.r.meta.title||"");return keyPri(n)||(isOuv(n)||isOuv(t)?"ouv":keyIn(n))};
 const keyByTitle=f=>keyIn(keyStr(f.r&&f.r.meta.title||""));
 function detectKey(f){return keyByName(f)||keyByTitle(f)}
 function detectSeg(f){
@@ -572,6 +576,8 @@ function autoAssign(){
   const busy=(k,f)=>!isMulti(k)&&data.some(o=>o!==f&&o.assign===k&&((hasC(f)&&hasC(o))||(hasD(f)&&hasD(o))));
   /* 1) pelo nome do arquivo (o que vale mais) */
   data.filter(f=>f.assign==null).forEach(f=>{const k=keyByName(f);if(k)f.assign=k});
+  /* Móvel: arquivo de Retenção sem "Pós" ou "Controle" no nome fica parado até escolher o card */
+  data.filter(f=>f.assign==null&&SEG==="movel"&&/reten|\bret\b/.test(keyStr(f.name))).forEach(f=>{f.assign="skip";f.retAmb=true});
   /* 2) arquivo de DDD acompanha o de categorias com o mesmo nome (ex.: CM_N1_24.11_12H e CM_N1_24.11_12H_DDD) */
   data.filter(f=>f.assign==null&&kindOf(f)==="ddd").forEach(f=>{
     const twin=data.find(o=>o!==f&&o.assign&&o.assign!=="skip"&&kindOf(o)!=="ddd"&&stem(o)===stem(f));if(twin)f.assign=twin.assign});
@@ -612,7 +618,7 @@ function CARD(k){
 }
 function buildCard(cfs,dfs,k){
   /* Retenção conta só as categorias da aba "Retenção - Base utilizada"; os demais boletins usam o DePara do segmento */
-  const isRet=k==="ret"&&REF.ret.size>0;
+  const isRet=["ret","retpos","retctrl"].includes(k)&&REF.ret.size>0;
   const dp=isRet?REF.ret:SEG==="movel"?REF.movel:REF.hfc;
   /* várias planilhas de categorias (Ouvidoria Pré + Pós): soma o valor de cada categoria */
   const merged=new Map();let dups=0,catTotal=0,catHasTotal=true;
@@ -737,7 +743,7 @@ function renderFiles(){
     const k=kindOf(f);
     const opts=BOL.map(b=>`<option value="${b.k}"${f.assign===b.k?" selected":""}>${b.tab}</option>`).join("")+`<option value="skip"${f.assign==="skip"?" selected":""}>Ignorar</option>`;
     const cf=conflicts().find(c=>c.files.includes(f)&&c.files[c.files.length-1]!==f);
-    const note=cf?` · <span class="warn">ignorado: o ${cf.b.tab} já tem outro arquivo de ${cf.kind} (${esc(cf.files[cf.files.length-1].name)}). Troque o card no seletor.</span>`:"";
+    const note=f.retAmb&&f.assign==="skip"?` · <span class="warn">Retenção sem “Pós” ou “Controle” no nome: escolha Retenção Pós ou Retenção Controle no seletor.</span>`:cf?` · <span class="warn">ignorado: o ${cf.b.tab} já tem outro arquivo de ${cf.kind} (${esc(cf.files[cf.files.length-1].name)}). Troque o card no seletor.</span>`:"";
     return `<div class="f${f.err||cf?" bad":""}" data-id="${f.id}"><div class="fi"><b title="${esc(f.name)}">${esc(f.name)}</b><small>${fileInfo(f)}${note}</small></div>`+
       (["cat","ddd","ambos"].includes(k)?`<select aria-label="Boletim deste arquivo">${opts}</select>`:"")+
       `<button type="button" class="x" aria-label="Remover arquivo" title="Remover">×</button></div>`;
