@@ -858,6 +858,13 @@ function renderFin(FI){
   $("val").innerHTML=`<div class="tools"><label>Boletim de origem (maior motivo financeiro):</label>${chips}</div>`+
     (FI.manual?`<div class="wbox">Você escolheu ${esc(p.b.tab)}; o de maior % financeiro é ${esc(FI.win.b.tab)} (${fmt(FI.win.top)}). Clique nele para voltar ao automático.</div>`:"");
   $("grid").innerHTML=`<section class="card" style="grid-column:1/-1"><div class="ch"><b>Financeiro · ${esc(p.b.tab)}</b><em>top ${top5.length} motivos</em></div><div class="cb">${top5.map((i,k)=>barRow(i,k,max)).join("")}</div></section>`+finDrillHtml(FI.drill,top5[0]);
+  const dr=FI.drill;
+  if(dr){
+    const mx=Math.max(...dr.items.map(i=>i.pct),0.01);
+    $("grid").innerHTML=`<section class="card" style="grid-column:1/-1"><div class="ch"><b>Financeiro · ${esc(p.b.tab)}</b><em>top 1 + top 5 dentro dele</em></div><div class="cb">${barRow(top5[0],0,top5[0].pct||0.01)}`+
+      `<div class="more" style="border-top:1px solid #e5e7eb;margin-top:12px;padding-top:10px;text-align:left"><b>Top 5 dentro de ${esc(dr.base.label)}</b> · ${fint(dr.n)} interações com esse motivo</div>`+
+      (dr.items.length?dr.items.map((i,k)=>barRow(i,k,mx)).join("")+`<div class="more">% = interações com “${esc(dr.base.label)}” que também têm o motivo</div>`:`<div class="more">Nenhum outro motivo apareceu nessas interações.</div>`)+`</div></section>`;
+  }
 }
 function finDrillHtml(dr,t1){
   const nome=t1?t1.label:"";
@@ -924,7 +931,8 @@ function gerar(scroll){
   if(FI)cols.push({b:{k:"fin",t:("FINANCEIRO · "+FI.pick.b.tab).toLocaleUpperCase("pt-BR")},d:{rest:FI.pick.items.slice(0,5),ex:null,ca:null},total:FI.pick.c.total,parts:null,
     sub:"Top motivos financeiros · boletim "+FI.pick.b.tab,secs:[{k:"rest",t:"Top 5 motivos financeiros",n:5}]});
   if(FI&&FI.drill){const fc=cols[cols.length-1],lb=FI.drill.base.label,sh=lb.length>26?lb.slice(0,25).trimEnd()+"…":lb;
-    fc.d.dr={items:FI.drill.items};fc.secs=fc.secs.concat([{k:"dr",t:"Top 5 dentro de “"+sh+"”",n:5}])}
+    fc.d.rest=FI.pick.items.slice(0,1);fc.d.dr={items:FI.drill.items};
+    fc.secs=[{k:"rest",t:"Top 1 motivo financeiro",n:1},{k:"dr",t:"Top 5 dentro de “"+sh+"”",n:5}]}
   const itemsOf=(d,k)=>!d?[]:k==="rest"?d.rest:(d[k]?d[k].items:[]);
   const anyD=showD&&cols.some(c=>c.secs.some(s=>itemsOf(c.d,s.k).some(i=>i.ddd&&i.ddd.top.length)));
   /* Residencial e Móvel usam o mesmo vermelho; o segmento aparece no cabeçalho */
