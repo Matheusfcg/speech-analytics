@@ -695,7 +695,39 @@ function finInfo(){
   const cs=finCands();if(!cs.length)return null;
   const win=cs.reduce((m,o)=>o.top>m.top?o:m,cs[0]);
   const sel=FIN_SEL&&cs.find(o=>o.b.k===FIN_SEL);
-  return{cands:cs,pick:sel||win,win,manual:!!sel&&sel!==win};
+  const pick=sel||win;
+  return{cands:cs,pick,win,manual:!!sel&&sel!==win,drill:finDrill(pick)};
+}
+/* Top 5 dentro do 1º motivo financeiro: entre as interações que têm o 1º motivo (arquivo de DDD),
+   quais outros motivos mais aparecem junto. % = interações com o 1º motivo que também têm o motivo. */
+let DRILL_C=null;
+function finDrill(p){
+  const top1=p.items[0];if(!top1)return null;
+  const dfs=dddFiles(p.b.k),key=[p.b.k,dfs.map(f=>f.id).join(","),SEG,REFV,top1.label].join("|");
+  if(DRILL_C&&DRILL_C.key===key)return DRILL_C.v;
+  const v=finDrillCalc(p,top1,dfs);DRILL_C={key,v};return v;
+}
+function finDrillCalc(p,top1,dfs){
+  const Ds=dfs.map(f=>f.r.ddd).filter(Boolean);if(!Ds.length)return null;
+  const nm=it=>[...new Set(it.nomes.map(norm))];
+  const base=nm(top1);let n1=0;
+  const marks=Ds.map(D=>{const m=new Uint8Array(D.n);
+    for(const k of base){const L=D.cols[k];if(L)for(let i=0;i<L.length;i++)m[L[i]]=1}
+    for(let i=0;i<D.n;i++)if(m[i])n1++;return m});
+  const out={base:top1,n:n1,items:[]};if(!n1)return out;
+  const all=[];
+  for(const j of p.c.journeys)for(const it of j.items){
+    if(it===top1)continue;
+    let q=0,nd=0;const cnt={};
+    Ds.forEach((D,di)=>{const m=marks[di],seen=new Uint8Array(D.n);
+      for(const k of nm(it)){const L=D.cols[k];if(!L)continue;
+        for(let i=0;i<L.length;i++){const r=L[i];if(!m[r]||seen[r])continue;seen[r]=1;q++;
+          const c=D.codes[r];if(c){const d=D.dl[c-1];cnt[d]=(cnt[d]||0)+1;nd++}}}});
+    if(q>0)all.push({label:it.label,pct:q/n1*100,val:q,jor:j.title,
+      ddd:nd?{n:nd,ni:q-nd,top:Object.keys(cnt).sort((a,b)=>cnt[b]-cnt[a]||a.localeCompare(b)).slice(0,3).map(d=>({d,uf:REF.uf[d]||"",q:cnt[d],p:cnt[d]/nd*100}))}:null});
+  }
+  out.items=all.sort((a,b)=>b.val-a.val||a.label.localeCompare(b.label)).slice(0,5);
+  return out;
 }
 function status(t,err){const s=$("status");s.textContent=t;s.className=err?"err":""}
 async function addFiles(list){
@@ -825,7 +857,14 @@ function renderFin(FI){
   const chips=cs.slice().sort((a,b)=>b.top-a.top).map(o=>`<button type="button" class="btn k${o===p?" on":""}" data-fin="${o.b.k}">${esc(o.b.tab)} · ${fmt(o.top)}</button>`).join("");
   $("val").innerHTML=`<div class="tools"><label>Boletim de origem (maior motivo financeiro):</label>${chips}</div>`+
     (FI.manual?`<div class="wbox">Você escolheu ${esc(p.b.tab)}; o de maior % financeiro é ${esc(FI.win.b.tab)} (${fmt(FI.win.top)}). Clique nele para voltar ao automático.</div>`:"");
-  $("grid").innerHTML=`<section class="card" style="grid-column:1/-1"><div class="ch"><b>Financeiro · ${esc(p.b.tab)}</b><em>top ${top5.length} motivos</em></div><div class="cb">${top5.map((i,k)=>barRow(i,k,max)).join("")}</div></section>`;
+  $("grid").innerHTML=`<section class="card" style="grid-column:1/-1"><div class="ch"><b>Financeiro · ${esc(p.b.tab)}</b><em>top ${top5.length} motivos</em></div><div class="cb">${top5.map((i,k)=>barRow(i,k,max)).join("")}</div></section>`+finDrillHtml(FI.drill,top5[0]);
+}
+function finDrillHtml(dr,t1){
+  const nome=t1?t1.label:"";
+  if(!dr)return `<section class="card" style="grid-column:1/-1"><div class="ch"><b>Top 5 dentro de ${esc(nome)}</b><em>sem arquivo de DDD</em></div><div class="cb"><div class="more">Este boletim está sem arquivo de DDD. Carregue o arquivo _DDD para ver o top 5 dentro do 1º motivo.</div></div></section>`;
+  const mx=Math.max(...dr.items.map(i=>i.pct),0.01);
+  return `<section class="card" style="grid-column:1/-1"><div class="ch"><b>Top 5 dentro de ${esc(dr.base.label)}</b><em>${fint(dr.n)} interações com esse motivo</em></div><div class="cb">`+
+    (dr.items.length?dr.items.map((i,k)=>barRow(i,k,mx)).join("")+`<div class="more">% = interações com “${esc(dr.base.label)}” que também têm o motivo</div>`:`<div class="more">Nenhum outro motivo apareceu nessas interações.</div>`)+`</div></section>`;
 }
 function renderSide(){
   const ok=FILES.filter(f=>!f.err&&kindOf(f)!=="ref").length,filled=BOL.filter(b=>catFile(b.k));
@@ -884,6 +923,8 @@ function gerar(scroll){
   const FI=$("optFin").checked?finInfo():null;
   if(FI)cols.push({b:{k:"fin",t:("FINANCEIRO · "+FI.pick.b.tab).toLocaleUpperCase("pt-BR")},d:{rest:FI.pick.items.slice(0,5),ex:null,ca:null},total:FI.pick.c.total,parts:null,
     sub:"Top motivos financeiros · boletim "+FI.pick.b.tab,secs:[{k:"rest",t:"Top 5 motivos financeiros",n:5}]});
+  if(FI&&FI.drill){const fc=cols[cols.length-1],lb=FI.drill.base.label,sh=lb.length>26?lb.slice(0,25).trimEnd()+"…":lb;
+    fc.d.dr={items:FI.drill.items};fc.secs=fc.secs.concat([{k:"dr",t:"Top 5 dentro de “"+sh+"”",n:5}])}
   const itemsOf=(d,k)=>!d?[]:k==="rest"?d.rest:(d[k]?d[k].items:[]);
   const anyD=showD&&cols.some(c=>c.secs.some(s=>itemsOf(c.d,s.k).some(i=>i.ddd&&i.ddd.top.length)));
   /* Residencial e Móvel usam o mesmo vermelho; o segmento aparece no cabeçalho */
@@ -905,10 +946,11 @@ function gerar(scroll){
   const cardH=ry0-RGAP-(TOPH+PAD*0.75|0);
   const now=new Date();
   const footL="% = valor da categoria ÷ interações do arquivo de DDD  ·  medidor de 0 a 100%"+(anyD?"  ·  DDD: 3 principais por motivo":"")+(FI?"  ·  Financeiro: boletim com maior % no tema":"");
+  const footN=FI&&FI.drill?"Top 5 dentro do 1º motivo: % = interações com o 1º motivo que também têm o motivo":null;
   const footR=segName+"  ·  gerado em "+now.toLocaleDateString("pt-BR")+" "+now.toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"});
   const mcx=document.createElement("canvas").getContext("2d");mcx.font="11.5px "+FF;
   const footTwo=mcx.measureText(footL).width+mcx.measureText(footR).width+40>W-PAD*2;
-  const FOOT=footTwo?62:46,H=TOPH+PAD+cardH+FOOT;
+  const FOOT=(footTwo||footN?62:46)+(footN?18:0),H=TOPH+PAD+cardH+FOOT;
   const c=document.createElement("canvas");c.width=W*K;c.height=H*K;
   const x=c.getContext("2d");x.scale(K,K);
   const T=(s,X,Y,font,color,align)=>{x.font=font;x.fillStyle=color;x.textAlign=align||"left";x.textBaseline="alphabetic";x.fillText(s,X,Y)};
@@ -1008,7 +1050,7 @@ function gerar(scroll){
   });
 
   /* rodapé */
-  if(footTwo){T(footL,W/2,H-FOOT+24,"11.5px "+FF,MUT,"center");T(footR,W/2,H-FOOT+42,"11.5px "+FF,MUT,"center")}
+  if(footTwo||footN){T(footL,W/2,H-FOOT+24,"11.5px "+FF,MUT,"center");T(footR,W/2,H-FOOT+42,"11.5px "+FF,MUT,"center");if(footN)T(footN,W/2,H-FOOT+60,"11.5px "+FF,MUT,"center")}
   else{const fy=H-FOOT/2+4;T(footL,PAD,fy,"11.5px "+FF,MUT);T(footR,W-PAD,fy,"11.5px "+FF,MUT,"right")}
 
   const name="speech-analytics_"+SEG+"_"+dd.replace("/","-")+(hrTxt()?"_"+hrTxt().replace(/[^\w]+/g,""):"")+".png";
