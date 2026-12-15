@@ -243,9 +243,9 @@ select,input[type=date],input[type=text]{font:inherit;font-size:13px;border:1px 
     </section>
 
     <section class="step locked" id="s3">
-      <div class="sh"><span class="n">3</span><div><b>Imagem do boletim</b><small>Um card por boletim carregado (boletim sem arquivo fica fora): top 5 com medidor e DDDs, e o top 2 de Experiência do Cliente e Cancelamento. Retenção mostra só o top 5 das categorias da sua base.</small></div></div>
+      <div class="sh"><span class="n">3</span><div><b>Imagem do boletim</b><small>Um card por boletim carregado (boletim sem arquivo fica fora): top 5 com medidor e DDDs, e o top 2 de Experiência do Cliente e Cancelamento. Retenção mostra só o top 5 das categorias da sua base. O card Financeiro traz o top 5 motivos financeiros do boletim com maior % no tema.</small></div></div>
       <div class="sb">
-        <div class="opts"><label><input type="checkbox" id="segR" checked> Residencial</label><label><input type="checkbox" id="segM"> Móvel</label><span class="osep"></span><label><input type="checkbox" id="optDDD" checked> Mostrar DDD</label><label><input type="checkbox" id="optCa" checked> Incluir Cancelamento</label></div>
+        <div class="opts"><label><input type="checkbox" id="segR" checked> Residencial</label><label><input type="checkbox" id="segM"> Móvel</label><span class="osep"></span><label><input type="checkbox" id="optDDD" checked> Mostrar DDD</label><label><input type="checkbox" id="optCa" checked> Incluir Cancelamento</label><label><input type="checkbox" id="optFin" checked> Incluir Financeiro</label></div>
         <div id="pv"><div class="ph">Clique em “Gerar imagem” no resumo ao lado.</div></div>
         <div class="acts"><button type="button" class="btn" id="dl" disabled>Baixar PNG</button><button type="button" class="btn g" id="cp" disabled>Copiar imagem</button><span id="outMsg"></span></div>
       </div>
@@ -677,6 +677,26 @@ function buildCard(cfs,dfs,k){
     catFile:cfs.map(f=>f.name).join(" + "),catSheet:cfs.map(f=>f.r.cat.sheet).join(" + "),journeys,mapped,unm:unm.sort((a,b)=>(b.v||0)-(a.v||0)),
     nRows:rows.length,dd,parts,warnFiles,date:cfs[0].r.cat.meta.ini||null};
 }
+/* ===== Financeiro: boletim com maior % no tema + top 5 motivos financeiros dele ===== */
+let FIN_SEL=null;
+const isFin=j=>norm(j.title).includes("financ");
+function finCands(){
+  const out=[];
+  for(const b of BOL){
+    const c=CARD(b.k);if(!c)continue;
+    const j=c.journeys.find(isFin);if(!j)continue;
+    const items=j.items.filter(i=>i.pct>0);if(!items.length)continue;
+    out.push({b,c,items,top:items[0].pct});
+  }
+  return out;
+}
+/* escolhido = o de maior motivo financeiro (empate: ordem dos cards); dá para trocar no passo 2 */
+function finInfo(){
+  const cs=finCands();if(!cs.length)return null;
+  const win=cs.reduce((m,o)=>o.top>m.top?o:m,cs[0]);
+  const sel=FIN_SEL&&cs.find(o=>o.b.k===FIN_SEL);
+  return{cands:cs,pick:sel||win,win,manual:!!sel&&sel!==win};
+}
 function status(t,err){const s=$("status");s.textContent=t;s.className=err?"err":""}
 async function addFiles(list){
   list=[...list];if(!list.length)return;
@@ -713,6 +733,7 @@ function detectHora(){
   return"";
 }
 function setSeg(s,manual){
+  FIN_SEL=null;
   if(manual)SEG_TOUCHED=true;
   const changed=s!==SEG;SEG=s;
   BOL=ALLBOL.filter(b=>b.seg.includes(s==="movel"?"m":"r"));
@@ -758,8 +779,12 @@ function renderFiles(){
 }
 function renderData(){
   const has=BOL.filter(b=>catFile(b.k));
-  if(!ACTIVE||!catFile(ACTIVE))ACTIVE=has.length?has[0].k:null;
-  $("tabs").innerHTML=BOL.map(b=>{const c=catFile(b.k);return `<button type="button" class="tab${c?"":" off"}${ACTIVE===b.k?" on":""}" data-k="${b.k}">${b.tab}${c?"":" · sem arquivo"}</button>`}).join("");
+  const FI=finInfo();
+  if(!ACTIVE||(ACTIVE!=="fin"&&!catFile(ACTIVE)))ACTIVE=has.length?has[0].k:null;
+  if(ACTIVE==="fin"&&!FI)ACTIVE=has.length?has[0].k:null;
+  $("tabs").innerHTML=BOL.map(b=>{const c=catFile(b.k);return `<button type="button" class="tab${c?"":" off"}${ACTIVE===b.k?" on":""}" data-k="${b.k}">${b.tab}${c?"":" · sem arquivo"}</button>`}).join("")
+    +`<button type="button" class="tab${FI?"":" off"}${ACTIVE==="fin"?" on":""}" data-k="fin">Financeiro${FI?"":" · sem dados"}</button>`;
+  if(ACTIVE==="fin"){renderFin(FI);return}
   const d=ACTIVE?CARD(ACTIVE):null;
   if(!d){$("kp").innerHTML="";$("val").innerHTML="";$("grid").innerHTML='<div class="card empty" style="grid-column:1/-1">Nenhum arquivo de categorias neste boletim. Ele não entra na imagem.</div>';return}
   const q=norm(V.q),all=d.journeys.flatMap(j=>j.items.map(i=>({...i,j:j.title})));
@@ -791,11 +816,22 @@ function renderData(){
   }).join("");
   $("grid").innerHTML=cards||'<div class="card empty" style="grid-column:1/-1">Nenhum motivo encontrado para esse filtro.</div>';
 }
+function renderFin(FI){
+  const cs=FI.cands,p=FI.pick,d=p.c,top5=p.items.slice(0,5),max=Math.max(...top5.map(i=>i.pct),0.01);
+  $("kp").innerHTML=
+    `<div><span>Boletim com maior % financeiro</span><b>${esc(FI.win.b.tab)}</b><small>maior motivo: ${esc(FI.win.items[0].label)} · ${fmt(FI.win.top)}</small></div>`+
+    `<div><span>Total de interações</span><b>${d.total?fint(d.total):"—"}</b><small>${esc(p.b.tab)}${d.totalSrc==="ddd"?" · arquivo de DDD":""}</small></div>`+
+    `<div><span>Motivos financeiros</span><b>${p.items.length}</b><small>com ocorrência em ${esc(p.b.tab)}</small></div>`;
+  const chips=cs.slice().sort((a,b)=>b.top-a.top).map(o=>`<button type="button" class="btn k${o===p?" on":""}" data-fin="${o.b.k}">${esc(o.b.tab)} · ${fmt(o.top)}</button>`).join("");
+  $("val").innerHTML=`<div class="tools"><label>Boletim de origem (maior motivo financeiro):</label>${chips}</div>`+
+    (FI.manual?`<div class="wbox">Você escolheu ${esc(p.b.tab)}; o de maior % financeiro é ${esc(FI.win.b.tab)} (${fmt(FI.win.top)}). Clique nele para voltar ao automático.</div>`:"");
+  $("grid").innerHTML=`<section class="card" style="grid-column:1/-1"><div class="ch"><b>Financeiro · ${esc(p.b.tab)}</b><em>top ${top5.length} motivos</em></div><div class="cb">${top5.map((i,k)=>barRow(i,k,max)).join("")}</div></section>`;
+}
 function renderSide(){
   const ok=FILES.filter(f=>!f.err&&kindOf(f)!=="ref").length,filled=BOL.filter(b=>catFile(b.k));
   const missing=BOL.filter(b=>!catFile(b.k)).map(b=>b.tab);
   const hasDate=!!$("dt").value,ready=filled.length>0&&hasDate;
-  const act=ACTIVE?CARD(ACTIVE):null;
+  const act=ACTIVE==="fin"?(finInfo()||{}).pick&&finInfo().pick.c:ACTIVE?CARD(ACTIVE):null;
   $("n1").textContent=ok;$("n1").className=ok?"on":"";
   $("n2").textContent=filled.length+"/"+BOL.length;$("n2").className=filled.length?"on":"";
   $("n3").textContent=act&&act.total?fint(act.total):"—";$("n3").className=act&&act.total?"on":"";
@@ -844,6 +880,10 @@ function gerar(scroll){
   if(!cols.length)return;
   const SECS=[{k:"rest",t:"Top 5 motivos",n:5},{k:"ex",t:"Experiência do Cliente",n:2}];if(withCa)SECS.push({k:"ca",t:"Cancelamento",n:2});
   cols.forEach(c=>{c.secs=c.d.ret?[{k:"rest",t:"Top 5 motivos de retenção",n:5}]:SECS});
+  /* card Financeiro: top 5 motivos financeiros do boletim com maior % no tema */
+  const FI=$("optFin").checked?finInfo():null;
+  if(FI)cols.push({b:{k:"fin",t:("FINANCEIRO · "+FI.pick.b.tab).toLocaleUpperCase("pt-BR")},d:{rest:FI.pick.items.slice(0,5),ex:null,ca:null},total:FI.pick.c.total,parts:null,
+    sub:"Top motivos financeiros · boletim "+FI.pick.b.tab,secs:[{k:"rest",t:"Top 5 motivos financeiros",n:5}]});
   const itemsOf=(d,k)=>!d?[]:k==="rest"?d.rest:(d[k]?d[k].items:[]);
   const anyD=showD&&cols.some(c=>c.secs.some(s=>itemsOf(c.d,s.k).some(i=>i.ddd&&i.ddd.top.length)));
   /* Residencial e Móvel usam o mesmo vermelho; o segmento aparece no cabeçalho */
@@ -855,15 +895,16 @@ function gerar(scroll){
   const rowH=anyD?62:42,CHEAD=78,SECH=36,SECGAP=12;
   cols.forEach(c=>{c.bodyH=c.secs.reduce((s,sc,i)=>s+(i?SECGAP:0)+SECH+sc.n*rowH,0);c.cardH=CHEAD+c.bodyH+14});
   /* Móvel em duas linhas: CRC Móvel, Pré, Pós e Controle em cima; Retenção Pós, Retenção Controle e Ouvidoria embaixo */
-  const R2=new Set(["retpos","retctrl","ouv"]);
-  const ROWS=(SEG==="movel"?[cols.filter(c=>!R2.has(c.b.k)),cols.filter(c=>R2.has(c.b.k))]:[cols]).filter(r=>r.length);
+  const R2=new Set(["retpos","retctrl","ouv","fin"]);
+  /* Residencial: os cards de sempre numa linha e o Financeiro centralizado embaixo */
+  const ROWS=(SEG==="movel"?[cols.filter(c=>!R2.has(c.b.k)),cols.filter(c=>R2.has(c.b.k))]:[cols.filter(c=>c.b.k!=="fin"),cols.filter(c=>c.b.k==="fin")]).filter(r=>r.length);
   const RGAP=22,rowW=r=>CW*r.length+GAP*(r.length-1),inner=Math.max(...ROWS.map(rowW));
   const W=Math.max(PAD*2+inner,820),K=2;
   let ry0=TOPH+PAD*0.75|0;
   ROWS.forEach(r=>{const h=Math.max(...r.map(c=>c.cardH)),ox=Math.round((W-rowW(r))/2);r.forEach((c,i)=>{c.X=ox+i*(CW+GAP);c.Y=ry0});ry0+=h+RGAP});
   const cardH=ry0-RGAP-(TOPH+PAD*0.75|0);
   const now=new Date();
-  const footL="% = valor da categoria ÷ interações do arquivo de DDD  ·  medidor de 0 a 100%"+(anyD?"  ·  DDD: 3 principais por motivo":"");
+  const footL="% = valor da categoria ÷ interações do arquivo de DDD  ·  medidor de 0 a 100%"+(anyD?"  ·  DDD: 3 principais por motivo":"")+(FI?"  ·  Financeiro: boletim com maior % no tema":"");
   const footR=segName+"  ·  gerado em "+now.toLocaleDateString("pt-BR")+" "+now.toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"});
   const mcx=document.createElement("canvas").getContext("2d");mcx.font="11.5px "+FF;
   const footTwo=mcx.measureText(footL).width+mcx.measureText(footR).width+40>W-PAD*2;
@@ -910,7 +951,7 @@ function gerar(scroll){
     T(col.total?fint(col.total)+" interações":"—",bx+bw/2,by+39,"500 11.5px "+FF,"rgba(255,255,255,.9)","center");
     x.font="800 16px "+FF;
     T(fitText(x,col.b.t,CW-CP*2-bw-10),X+CP,Y+38,"800 16px "+FF,col.d?RED:"#9ca3af");
-    T(col.d?"Top motivos do dia"+(col.parts&&col.parts.length?" · "+col.parts.join(" + "):""):"Sem arquivo carregado",X+CP,Y+57,"12px "+FF,MUT);
+    T(col.d?(col.sub||"Top motivos do dia"+(col.parts&&col.parts.length?" · "+col.parts.join(" + "):"")):"Sem arquivo carregado",X+CP,Y+57,"12px "+FF,MUT);
     x.fillStyle=BD;x.fillRect(X+CP,Y+CHEAD,CW-CP*2,1);
     let y=Y+CHEAD;
     if(!col.d){
@@ -1016,6 +1057,7 @@ $("files").addEventListener("click",e=>{
 });
 $("refline").addEventListener("click",e=>{if(e.target.id==="refReset"){resetRef();CACHE.clear();refresh()}});
 $("tabs").addEventListener("click",e=>{const t=e.target.closest(".tab");if(!t)return;ACTIVE=t.dataset.k;renderData();renderSide()});
+$("val").addEventListener("click",e=>{const b=e.target.closest("[data-fin]");if(!b)return;const fi=finInfo();FIN_SEL=fi&&fi.win.b.k===b.dataset.fin?null:b.dataset.fin;renderData();renderSide();if(GEN)gerar(false)});
 $("q").oninput=e=>{V.q=e.target.value;renderData()};
 $("zeros").onchange=e=>{V.zeros=e.target.checked;renderData()};
 $("all").onclick=()=>{V.all=!V.all;$("all").textContent=V.all?"Ver só os principais":"Ver todos os motivos";renderData()};
@@ -1023,7 +1065,7 @@ $("dt").oninput=()=>{DATE_TOUCHED=true;$("dtSrc").textContent=""};
 $("dt").onchange=refresh;
 let HR_TOUCHED=false;
 $("hr").oninput=()=>{HR_TOUCHED=true;refresh()};
-$("optDDD").onchange=$("optCa").onchange=()=>{if(GEN)gerar(false)};
+$("optDDD").onchange=$("optCa").onchange=$("optFin").onchange=()=>{if(GEN)gerar(false)};
 $("segR").onchange=()=>{setSeg("residencial",true);refresh()};
 $("segM").onchange=()=>{setSeg("movel",true);refresh()};
 /* limpar tudo: arquivos, imagem, data, horário, busca e segmento (a base DePara salva continua) */
@@ -1034,7 +1076,7 @@ function limparTudo(){
   const t=new Date();$("dt").value=t.getFullYear()+"-"+String(t.getMonth()+1).padStart(2,"0")+"-"+String(t.getDate()).padStart(2,"0");
   $("dtSrc").textContent="";$("hr").value="";
   V.q="";V.zeros=false;V.all=false;$("q").value="";$("zeros").checked=false;$("all").textContent="Ver todos os motivos";
-  $("optDDD").checked=true;$("optCa").checked=true;
+  $("optDDD").checked=true;$("optCa").checked=true;$("optFin").checked=true;FIN_SEL=null;
   setSeg("residencial");
   $("pv").innerHTML='<div class="ph">Clique em “Gerar imagem” no resumo ao lado.</div>';
   $("dl").disabled=$("cp").disabled=$("dl2").disabled=true;$("outMsg").textContent="";
