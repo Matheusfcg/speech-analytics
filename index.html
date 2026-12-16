@@ -776,11 +776,14 @@ function setSeg(s,manual){
 }
 
 /* ================= tela ================= */
-function barRow(i,k,max){
+/* sigla da jornada ao lado do motivo: (Fin), (Can), (RET)... — no card de Retenção usa RET */
+const JAB={"cancelamento":"Can","financeiro":"Fin","tecnico":"Téc","experiencia do cliente":"Exp","produtos e servicos":"Prod","fraude":"Fra"};
+const jSfx=(it,ret)=>{const a=ret?"RET":(JAB[norm(it.jor||"")]||"");return a?" ("+a+")":""};
+function barRow(i,k,max,ret){
   const w=Math.max(2,i.pct/max*100);
   const v=i.val!=null?`<small>${fint(i.val)}</small>`:"";
   const dd=i.ddd&&i.ddd.top.length?`<div class="dd">DDD: ${i.ddd.top.map(t=>esc(dddStr(t))).join(" · ")} <span>(${fint(i.ddd.n)} interações)</span></div>`:"";
-  return `<div class="row${k===0?" top":""}"><div class="rl"><span>${esc(i.label)}</span><span>${v}${fmt(i.pct)}</span></div><div class="bar"><i style="width:${w}%"></i></div>${dd}</div>`;
+  return `<div class="row${k===0?" top":""}"><div class="rl"><span>${esc(i.label+jSfx(i,ret))}</span><span>${v}${fmt(i.pct)}</span></div><div class="bar"><i style="width:${w}%"></i></div>${dd}</div>`;
 }
 const KIND_TXT={cat:"Categorias",ddd:"DDD",ambos:"Categorias + DDD",ref:"Base DePara"};
 function fileInfo(f){
@@ -845,7 +848,7 @@ function renderData(){
     if(!items.length)return"";
     const max=Math.max(...items.map(i=>i.pct),0.01),lim=(V.all||q)?items.length:8;
     const more=items.length>lim?`<div class="more">+ ${items.length-lim} motivos (use “Ver todos os motivos”)</div>`:"";
-    return `<section class="card"><div class="ch"><b>${esc(j.title)}</b><em>${items.length} motivos</em></div><div class="cb">${items.slice(0,lim).map((i,k)=>barRow(i,k,max)).join("")}${more}</div></section>`;
+    return `<section class="card"><div class="ch"><b>${esc(j.title)}</b><em>${items.length} motivos</em></div><div class="cb">${items.slice(0,lim).map((i,k)=>barRow(i,k,max,d.mode==="ret")).join("")}${more}</div></section>`;
   }).join("");
   $("grid").innerHTML=cards||'<div class="card empty" style="grid-column:1/-1">Nenhum motivo encontrado para esse filtro.</div>';
 }
@@ -1043,7 +1046,8 @@ function gerar(scroll){
         const pctS=fmtI(it.pct);
         x.font="800 15px "+FF;const pw=x.measureText(pctS).width;
         x.font="600 14px "+FF;
-        T(fitText(x,it.label,CW-CP*2-IND-pw-12),X+CP+IND,ry+16,"600 14px "+FF,TX);
+        const sfx=jSfx(it,col.d.ret),sw=sfx?x.measureText(sfx).width:0;
+        T(fitText(x,it.label,CW-CP*2-IND-pw-12-sw)+sfx,X+CP+IND,ry+16,"600 14px "+FF,TX);
         T(pctS,X+CW-CP,ry+17,"800 15px "+FF,RED,"right");
         /* medidor de linha (escala 0–100%) */
         const mx=X+CP+IND,mw=CW-CP*2-IND,my=ry+25;
