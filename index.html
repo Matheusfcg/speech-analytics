@@ -186,6 +186,7 @@ select,input[type=date],input[type=text]{font:inherit;font-size:13px;border:1px 
 .sd3{padding:14px 18px 16px;display:flex;flex-direction:column;gap:10px}
 .sd3 hr{border:0;border-top:1px dashed var(--bd);margin:2px 0}
 .sd3 small{font-size:12px;color:var(--mut)}
+#genFin[hidden]{display:none}
 </style>
 </head>
 <body>
@@ -273,6 +274,7 @@ select,input[type=date],input[type=text]{font:inherit;font-size:13px;border:1px 
     </div>
     <div class="sd3">
       <button type="button" class="btn w" id="gen" disabled>Gerar imagem</button>
+      <button type="button" class="btn k w" id="genFin" disabled style="margin-top:8px">Gerar imagem só do Financeiro</button>
       <hr>
       <button type="button" class="btn g w" id="dl2" disabled>Baixar PNG</button>
       <button type="button" class="btn k w" id="clr">Limpar tudo</button>
@@ -548,7 +550,7 @@ const ALLBOL=[
   {k:"ouv",    seg:"rm",t:"OUVIDORIA",         tab:"Ouvidoria", re:/ouvid|\bouv\b/,multi:true}
 ];
 let BOL=ALLBOL.filter(b=>b.seg.includes("r"));
-let FILES=[],NEXT=1,ACTIVE=null,LAST=null,GEN=false,DATE_TOUCHED=false,SEG="residencial",SEG_TOUCHED=false;
+let FILES=[],NEXT=1,ACTIVE=null,LAST=null,GEN=false,GEN_MODE="all",DATE_TOUCHED=false,SEG="residencial",SEG_TOUCHED=false;
 const V={q:"",all:false,zeros:false};
 const kindOf=f=>!f.r?"erro":f.r.cat&&f.r.ddd?"ambos":f.r.cat?"cat":f.r.ddd?"ddd":f.r.ref?"ref":"erro";
 const keyStr=s=>norm(s).replace(/\.(xlsx|xlsm|xls|csv)$/,"").replace(/[_\-.()]+/g," ");
@@ -904,6 +906,7 @@ function renderSide(){
     (woD.length?"Com DDD: "+wD.map(b=>b.tab).join(", ")+" · sem DDD: "+woD.map(b=>b.tab).join(", "):"Todos os boletins com DDD");
   $("c3").className="ci"+(hasDate?" ok":"");$("c3s").textContent=hasDate?$("dt").value.split("-").reverse().join("/")+(hrTxt()?" · "+hrTxt():"")+($("dtSrc").textContent?" ("+$("dtSrc").textContent+")":""):"Informe a data no passo 1";
   $("gen").disabled=!ready||!hasBase();
+  $("genFin").hidden=!$("optFin").checked;$("genFin").disabled=!ready||!hasBase()||!finInfo();
   if(!hasBase()&&FILES.length){$("sS").textContent="Falta a base DePara: carregue a planilha Dado_Informativos_de_base no passo 1";$("pill").textContent="Sem base";$("pill").className="pill"}
   $("s2").classList.toggle("locked",!filled.length);$("s3").classList.toggle("locked",!filled.length);
 }
@@ -932,7 +935,10 @@ function gerar(scroll){
   const showD=$("optDDD").checked,withCa=$("optCa").checked;
   /* só entram os boletins que têm arquivo de categorias */
   const cols=BOL.map(b=>({b,c:CARD(b.k)})).filter(o=>o.c).map(o=>({b:o.b,d:pickData(o.c),total:o.c.total,parts:o.c.parts}));
+  /* modo "só Financeiro": a imagem leva apenas os cards Financeiro */
+  const onlyFin=GEN_MODE==="fin"&&$("optFin").checked&&!!finInfo();
   if(!cols.length)return;
+  if(onlyFin)cols.length=0;
   const SECS=[{k:"rest",t:"Top 5 motivos",n:5},{k:"ex",t:"Experiência do Cliente",n:2}];if(withCa)SECS.push({k:"ca",t:"Cancelamento",n:2});
   cols.forEach(c=>{c.secs=c.d.ret?[{k:"rest",t:"Top 5 motivos de retenção",n:5}]:SECS});
   /* card Financeiro: top 5 motivos financeiros do boletim com maior % no tema */
@@ -946,6 +952,7 @@ function gerar(scroll){
       col.secs=[{k:"rest",t:"Top 1 motivo financeiro",n:1},{k:"dr",t:"Top 5 dentro de “"+sh+"”",n:5}]}
     col.drill=!!dr;cols.push(col);
   });
+  if(!cols.length)return;
   const itemsOf=(d,k)=>!d?[]:k==="rest"?d.rest:(d[k]?d[k].items:[]);
   const anyD=showD&&cols.some(c=>c.secs.some(s=>itemsOf(c.d,s.k).some(i=>i.ddd&&i.ddd.top.length)));
   /* Residencial e Móvel usam o mesmo vermelho; o segmento aparece no cabeçalho */
@@ -1078,7 +1085,7 @@ function gerar(scroll){
   if(footTwo||footN){T(footL,W/2,H-FOOT+24,"11.5px "+FF,MUT,"center");T(footR,W/2,H-FOOT+42,"11.5px "+FF,MUT,"center");if(footN)T(footN,W/2,H-FOOT+60,"11.5px "+FF,MUT,"center")}
   else{const fy=H-FOOT/2+4;T(footL,PAD,fy,"11.5px "+FF,MUT);T(footR,W-PAD,fy,"11.5px "+FF,MUT,"right")}
 
-  const name="speech-analytics_"+SEG+"_"+dd.replace("/","-")+(hrTxt()?"_"+hrTxt().replace(/[^\w]+/g,""):"")+".png";
+  const name="speech-analytics_"+SEG+"_"+dd.replace("/","-")+(hrTxt()?"_"+hrTxt().replace(/[^\w]+/g,""):"")+(onlyFin?"_financeiro":"")+".png";
   c.toBlob(bl=>{
     LAST={blob:bl,name};GEN=true;
     $("pv").innerHTML='<img alt="Imagem dos boletins gerada">';$("pv").firstChild.src=URL.createObjectURL(bl);
@@ -1132,13 +1139,13 @@ $("dt").oninput=()=>{DATE_TOUCHED=true;$("dtSrc").textContent=""};
 $("dt").onchange=refresh;
 let HR_TOUCHED=false;
 $("hr").oninput=()=>{HR_TOUCHED=true;refresh()};
-$("optDDD").onchange=$("optCa").onchange=$("optFin").onchange=()=>{if(GEN)gerar(false)};
+$("optDDD").onchange=$("optCa").onchange=$("optFin").onchange=()=>{if(!$("optFin").checked)GEN_MODE="all";renderSide();if(GEN)gerar(false)};
 $("segR").onchange=()=>{setSeg("residencial",true);refresh()};
 $("segM").onchange=()=>{setSeg("movel",true);refresh()};
 /* limpar tudo: arquivos, imagem, data, horário, busca e segmento (a base DePara salva continua) */
 let CLR_T=null;
 function limparTudo(){
-  FILES=[];CACHE.clear();ACTIVE=null;LAST=null;GEN=false;
+  FILES=[];CACHE.clear();ACTIVE=null;LAST=null;GEN=false;GEN_MODE="all";
   DATE_TOUCHED=false;HR_TOUCHED=false;SEG_TOUCHED=false;
   const t=new Date();$("dt").value=t.getFullYear()+"-"+String(t.getMonth()+1).padStart(2,"0")+"-"+String(t.getDate()).padStart(2,"0");
   $("dtSrc").textContent="";$("hr").value="";
@@ -1155,7 +1162,8 @@ $("clr").onclick=()=>{
   if(!b.classList.contains("on")){b.classList.add("on");b.textContent="Clique de novo para confirmar";clearTimeout(CLR_T);CLR_T=setTimeout(()=>{b.classList.remove("on");b.textContent="Limpar tudo"},4000);return}
   clearTimeout(CLR_T);b.classList.remove("on");b.textContent="Limpar tudo";limparTudo();
 };
-$("gen").onclick=()=>gerar(true);
+$("gen").onclick=()=>{GEN_MODE="all";gerar(true)};
+$("genFin").onclick=()=>{GEN_MODE="fin";gerar(true)};
 $("dl").onclick=$("dl2").onclick=baixar;
 $("cp").onclick=copiar;
 (()=>{const t=new Date();$("dt").value=t.getFullYear()+"-"+String(t.getMonth()+1).padStart(2,"0")+"-"+String(t.getDate()).padStart(2,"0")})();
