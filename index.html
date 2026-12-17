@@ -213,7 +213,7 @@ select,input[type=date],input[type=text]{font:inherit;font-size:13px;border:1px 
         <label id="drop" for="file" tabindex="0" aria-label="Carregar arquivos">
           <div class="ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M7 9l5-5 5 5M5 20h14"/></svg></div>
           <strong>Carregar arquivos dos boletins</strong>
-          <span>Arraste aqui ou clique para selecionar · o boletim é reconhecido pelo nome do arquivo ou pelo título do relatório</span>
+          <span>Arraste aqui ou clique para selecionar · o boletim é reconhecido pelo nome do arquivo ou pelo título do relatório · arquivo do VOC porquê: coloque “VOC” no nome</span>
           
         </label>
         <input type="file" id="file" multiple accept=".xlsx,.xlsm,.xls,.csv" hidden>
@@ -554,8 +554,8 @@ let BOL=ALLBOL.filter(b=>b.seg.includes("r"));
 let FILES=[],NEXT=1,ACTIVE=null,LAST=null,GEN=false,GEN_MODE="all",DATE_TOUCHED=false,SEG="residencial",SEG_TOUCHED=false;
 const V={q:"",all:false,zeros:false};
 const kindOf=f=>!f.r?"erro":f.r.cat&&f.r.ddd?"ambos":f.r.cat?"cat":f.r.ddd?"ddd":f.r.ref?"ref":"erro";
-/* arquivo exportado já filtrado por uma categoria (linha "Category:" no cabeçalho): alimenta o "VOC porquê" do Financeiro */
-const isFilt=f=>!!(f.r&&f.r.meta&&f.r.meta.catFilter&&["cat","ddd","ambos"].includes(kindOf(f)));
+/* arquivo com "VOC" no nome (maiúsculo ou minúsculo): é o 2º arquivo, alimenta só o "VOC porquê" do Financeiro e nunca entra nos cards gerais */
+const isFilt=f=>!!(f.r&&/voc/i.test(f.name)&&["cat","ddd","ambos"].includes(kindOf(f)));
 const keyStr=s=>norm(s).replace(/\.(xlsx|xlsm|xls|csv)$/,"").replace(/[_\-.()]+/g," ");
 const stem=f=>keyStr(f.name).replace(/\bddd\b/g,"").replace(/\s+/g," ").trim();
 /* parte do arquivo no Móvel: Pré ou Pós e Controle (só a Ouvidoria tem essa divisão) */
@@ -595,6 +595,8 @@ function autoAssign(){
     f.assign=free?free.k:"skip";
   });
   FILES.filter(f=>!["cat","ddd","ambos"].includes(kindOf(f))).forEach(f=>f.assign="skip");
+  /* VOC sem boletim reconhecível no nome: se só um boletim tem arquivo geral, é dele */
+  FILES.filter(f=>isFilt(f)&&f.assign==="voc"&&!f.vocK).forEach(f=>{const ok=BOL.filter(b=>catFile(b.k));if(ok.length===1)f.vocK=ok[0].k});
 }
 /* arquivos que ficaram de fora porque outro do mesmo tipo ocupa o mesmo card (vale o último) */
 function conflicts(){
@@ -686,28 +688,35 @@ function buildCard(cfs,dfs,k){
 /* ===== VOC porquê: VOCs que mais aparecem nas ligações de um motivo (arquivos filtrados por categoria) ===== */
 function vocFiles(k){
   const l=FILES.filter(f=>f.assign==="voc"&&f.vocK===k&&isFilt(f));
-  const cat=l.filter(f=>kindOf(f)!=="ddd").slice(-1)[0]||null;if(!cat)return null;
-  const fk=norm(cat.r.meta.catFilter),ds=l.filter(f=>kindOf(f)==="ddd"),
-    ddd=ds.filter(f=>norm(f.r.meta.catFilter)===fk).slice(-1)[0]||ds.slice(-1)[0]||(kindOf(cat)==="ambos"?cat:null);
+  const cs=l.filter(f=>kindOf(f)!=="ddd");if(!cs.length)return null;
+  /* vários arquivos VOC: vale o que foi filtrado pelo Top 1 financeiro do boletim; sem isso, o último */
+  const fc=typeof finCands==="function"?finCands().find(o=>o.b.k===k):null,tn=fc&&fc.items[0]?new Set(fc.items[0].nomes.map(norm)):null;
+  const hit=f=>!!(tn&&f.r.meta.catFilter&&tn.has(norm(f.r.meta.catFilter)));
+  const cat=cs.filter(hit).slice(-1)[0]||cs.slice(-1)[0];
+  const fk=norm(cat.r.meta.catFilter||""),ds=l.filter(f=>kindOf(f)==="ddd"),
+    ddd=ds.filter(f=>fk&&norm(f.r.meta.catFilter||"")===fk).slice(-1)[0]||ds.slice(-1)[0]||(kindOf(cat)==="ambos"?cat:null);
   return{cat,ddd};
 }
 const VOC_C=new Map();
 function vocCalc(k){
   const g=vocFiles(k);if(!g)return null;
-  const key=[g.cat.id,g.ddd?g.ddd.id:"",SEG,REFV].join("|"),c=VOC_C.get(k);
+  /* motivo filtrado do arquivo VOC: cabeçalho "Category:" se houver; senão o 1º motivo financeiro do boletim (arquivo geral) */
+  const fc=finCands().find(o=>o.b.k===k),t1=fc&&fc.items[0],filt=g.cat.r.meta.catFilter||(t1?t1.nomes[0]:""),
+    tn=new Set([filt,...(t1?t1.nomes:[])].filter(Boolean).map(norm));
+  const key=[g.cat.id,g.ddd?g.ddd.id:"",SEG,REFV,filt].join("|"),c=VOC_C.get(k);
   if(c&&c.key===key)return c.v;
-  const v=vocBuild(g);VOC_C.set(k,{key,v});return v;
+  const v=vocBuild(g,filt,tn);VOC_C.set(k,{key,v});return v;
 }
 const vocRaw=n=>String(n).trim().replace(/^voc[_\s-]+(?:[a-zà-ú]+_(?:motivo|dor)_)?/i,"")||String(n);
-function vocBuild(g){
+function vocBuild(g,filt,tn){
   const C=g.cat.r.cat,D=g.ddd?g.ddd.r.ddd:null,dp=SEG==="movel"?REF.movel:REF.hfc;
   const total=D?(D.meta.inter||D.n):(C.total||null);
-  const filt=g.cat.r.meta.catFilter,fn=norm(filt),fm=dp.get(fn),base=fm?fm.l:vocRaw(filt);
+  const fn=norm(filt),fm=dp.get(fn),base=filt?(fm?fm.l:vocRaw(filt)):"Financeiro";
   const frac=C.rows.map(r=>r.p).filter(x=>x!=null),isFrac=frac.length>0&&Math.max(...frac)<=1.0001;
   const by=new Map();
   for(const row of C.rows){
     const n=String(row.n).trim();if(!/^voc[_\s-]/i.test(n))continue;
-    const nk=norm(n);if(nk===fn)continue;
+    const nk=norm(n);if(nk===fn||tn.has(nk))continue;
     const m=dp.get(nk);if(fm&&m&&norm(m.l)===norm(fm.l))continue;
     const hasV=row.v!=null&&row.v>0,hasP=row.p!=null&&row.p>0;if(!hasV&&!hasP)continue;
     if(total&&hasV&&row.v>=total)continue;                       /* 100% = é o próprio motivo filtrado */
@@ -857,7 +866,7 @@ function renderFiles(){
     const k=kindOf(f);
     const opts=(isFilt(f)?BOL.map(b=>`<option value="voc:${b.k}"${f.assign==="voc"&&f.vocK===b.k?" selected":""}>VOC · ${b.tab}</option>`):BOL.map(b=>`<option value="${b.k}"${f.assign===b.k?" selected":""}>${b.tab}</option>`)).join("")+`<option value="skip"${f.assign==="skip"?" selected":""}>Ignorar</option>`;
     const cf=conflicts().find(c=>c.files.includes(f)&&c.files[c.files.length-1]!==f);
-    const note=isFilt(f)&&f.assign==="voc"?` · <span class="kt">VOC porquê</span> filtrado por “${esc(f.r.meta.catFilter)}”${f.vocK?"":` · <span class="warn">escolha o boletim no seletor</span>`}`:f.retAmb&&f.assign==="skip"?` · <span class="warn">Retenção sem “Pós” ou “Controle” no nome: escolha Retenção Pós ou Retenção Controle no seletor.</span>`:cf?` · <span class="warn">ignorado: o ${cf.b.tab} já tem outro arquivo de ${cf.kind} (${esc(cf.files[cf.files.length-1].name)}). Troque o card no seletor.</span>`:"";
+    const note=isFilt(f)&&f.assign==="voc"?` · <span class="kt">VOC porquê</span> ${f.r.meta.catFilter?`filtrado por “${esc(f.r.meta.catFilter)}”`:"2º arquivo do boletim"}${f.vocK?"":` · <span class="warn">escolha o boletim no seletor</span>`}`:f.retAmb&&f.assign==="skip"?` · <span class="warn">Retenção sem “Pós” ou “Controle” no nome: escolha Retenção Pós ou Retenção Controle no seletor.</span>`:cf?` · <span class="warn">ignorado: o ${cf.b.tab} já tem outro arquivo de ${cf.kind} (${esc(cf.files[cf.files.length-1].name)}). Troque o card no seletor.</span>`:"";
     return `<div class="f${f.err||cf?" bad":""}" data-id="${f.id}"><div class="fi"><b title="${esc(f.name)}">${esc(f.name)}</b><small>${fileInfo(f)}${note}</small></div>`+
       (["cat","ddd","ambos"].includes(k)?`<select aria-label="Boletim deste arquivo">${opts}</select>`:"")+
       `<button type="button" class="x" aria-label="Remover arquivo" title="Remover">×</button></div>`;
