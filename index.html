@@ -740,6 +740,9 @@ function vocBuild(g,filt,tn){
     if(total&&val>=total)continue;
     items.push({label:o.label,jor:o.jor,val,pct,nomes:o.nomes,ddd});
   }
+  /* VOC porquê só com VOCs da jornada Financeiro (VOC_FINAN_...) */
+  for(let i=items.length-1;i>=0;i--){const it=items[i];
+    if(!(norm(it.jor||"").includes("financ")||it.nomes.some(n=>/^voc[_\s-]+finan/i.test(String(n).trim()))))items.splice(i,1)}
   items.sort((a,b)=>b.pct-a.pct||a.label.localeCompare(b.label));
   return{filter:filt,base,total,totalSrc:D?"ddd":(total?"categorias":null),items,catFile:g.cat.name,dddFile:g.ddd?g.ddd.name:null};
 }
@@ -1025,19 +1028,11 @@ function gerar(scroll){
     let vsec=null;
     if(hasV){const lb=vv.base,sh=lb.length>22?lb.slice(0,21).trimEnd()+"…":lb;
       vsec={k:"voc",t:"VOC porquê · "+sh,n:Math.min(5,vv.items.length)}}
-    const dr=finOn?finDrill(o):null,col={b:{k:"fin",t:("FINANCEIRO · "+o.b.tab).toLocaleUpperCase("pt-BR")},d:{rest:o.items.slice(0,5),ex:null,ca:null},total:o.c.total,parts:null,
-      sub:"Top motivos financeiros · boletim "+o.b.tab,secs:[{k:"rest",t:"Top 5 motivos financeiros",n:5}]};
-    if(!finOn){
-      col.d.rest=o.items.slice(0,1);
-      col.secs=[{k:"rest",t:"Top 1 motivo financeiro",n:1}];
-    }else if(dr){const lb=dr.base.label,sh=lb.length>26?lb.slice(0,25).trimEnd()+"…":lb;
-      col.d.rest=o.items.slice(0,1);col.d.dr={items:dr.items};
-      col.secs=[{k:"rest",t:"Top 1 motivo financeiro",n:1}];
-      if(vsec)col.secs.push(vsec);
-      col.secs.push({k:"dr",t:"Top 5 dentro de “"+sh+"”",n:5})}
-    col.drill=!!dr;
-    if(vsec){col.d.voc={items:vv.items.slice(0,5)};col.voc=true;
-      if(!(finOn&&dr))col.secs.push(vsec)}
+    /* card Financeiro = Top 1 motivo financeiro + VOC porquê (sem o bloco "Top 5 dentro de ...") */
+    const col={b:{k:"fin",t:("FINANCEIRO · "+o.b.tab).toLocaleUpperCase("pt-BR")},d:{rest:o.items.slice(0,1),ex:null,ca:null},total:o.c.total,parts:null,
+      sub:"Top motivos financeiros · boletim "+o.b.tab,secs:[{k:"rest",t:"Top 1 motivo financeiro",n:1}]};
+    col.drill=false;
+    if(vsec){col.d.voc={items:vv.items.slice(0,5)};col.voc=true;col.secs.push(vsec)}
     cols.push(col);
   });
   if(!cols.length)return;
