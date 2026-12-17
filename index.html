@@ -246,7 +246,7 @@ select,input[type=date],input[type=text]{font:inherit;font-size:13px;border:1px 
     <section class="step locked" id="s3">
       <div class="sh"><span class="n">3</span><div><b>Imagem do boletim</b><small>Um card por boletim carregado (boletim sem arquivo fica fora): top 5 com medidor e DDDs, e o top 2 de Experiência do Cliente e Cancelamento. Retenção mostra só o top 5 das categorias da sua base. O card Financeiro traz o top 5 motivos financeiros do boletim com maior % no tema.</small></div></div>
       <div class="sb">
-        <div class="opts"><label><input type="checkbox" id="segR" checked> Residencial</label><label><input type="checkbox" id="segM"> Móvel</label><span class="osep"></span><label><input type="checkbox" id="optDDD" checked> Mostrar DDD</label><label><input type="checkbox" id="optCa" checked> Incluir Cancelamento</label><label><input type="checkbox" id="optFin" checked> Incluir Financeiro</label></div>
+        <div class="opts"><label><input type="checkbox" id="segR" checked> Residencial</label><label><input type="checkbox" id="segM"> Móvel</label><span class="osep"></span><label><input type="checkbox" id="optDDD" checked> Mostrar DDD</label><label><input type="checkbox" id="optCa" checked> Incluir Cancelamento</label><label><input type="checkbox" id="optFin" checked> Incluir Financeiro</label><label><input type="checkbox" id="optVoc" checked> VOC porquê</label></div>
         <div id="pv"><div class="ph">Clique em “Gerar imagem” no resumo ao lado.</div></div>
         <div class="acts"><button type="button" class="btn" id="dl" disabled>Baixar PNG</button><button type="button" class="btn g" id="cp" disabled>Copiar imagem</button><span id="outMsg"></span></div>
       </div>
@@ -311,6 +311,7 @@ function SPEECH_PARSER(XLSX){
       if(!m.ini&&/^data de inicio/.test(k))m.ini=toISO(firstAfter(row));
       if(!m.fim&&/^data de termino/.test(k))m.fim=toISO(firstAfter(row));
       if(!m.proj&&/^nome do projeto/.test(k))m.proj=txt(firstAfter(row));
+      if(!m.catFilter&&/^(category|categoria)\s*:?$/.test(k))m.catFilter=txt(firstAfter(row));
       if(!m.custom&&/^custom data/.test(k))m.custom=txt(firstAfter(row));
       if(!m.title)for(const c of row)if(typeof c==="string"&&/relatorio/.test(norm(c))){m.title=txt(c);break}
     }
@@ -553,6 +554,8 @@ let BOL=ALLBOL.filter(b=>b.seg.includes("r"));
 let FILES=[],NEXT=1,ACTIVE=null,LAST=null,GEN=false,GEN_MODE="all",DATE_TOUCHED=false,SEG="residencial",SEG_TOUCHED=false;
 const V={q:"",all:false,zeros:false};
 const kindOf=f=>!f.r?"erro":f.r.cat&&f.r.ddd?"ambos":f.r.cat?"cat":f.r.ddd?"ddd":f.r.ref?"ref":"erro";
+/* arquivo exportado já filtrado por uma categoria (linha "Category:" no cabeçalho): alimenta o "VOC porquê" do Financeiro */
+const isFilt=f=>!!(f.r&&f.r.meta&&f.r.meta.catFilter&&["cat","ddd","ambos"].includes(kindOf(f)));
 const keyStr=s=>norm(s).replace(/\.(xlsx|xlsm|xls|csv)$/,"").replace(/[_\-.()]+/g," ");
 const stem=f=>keyStr(f.name).replace(/\bddd\b/g,"").replace(/\s+/g," ").trim();
 /* parte do arquivo no Móvel: Pré ou Pós e Controle (só a Ouvidoria tem essa divisão) */
@@ -572,7 +575,8 @@ function detectSeg(f){
 }
 const isMulti=k=>{const b=BOL.find(b=>b.k===k);return!!(b&&b.multi)};
 function autoAssign(){
-  const data=FILES.filter(f=>["cat","ddd","ambos"].includes(kindOf(f)));
+  FILES.filter(isFilt).forEach(f=>{if(!(f.assign==="skip"&&f.manual)){f.assign="voc";if(!f.vocK||!BOL.some(b=>b.k===f.vocK))f.vocK=detectKey(f)||null}});
+  const data=FILES.filter(f=>["cat","ddd","ambos"].includes(kindOf(f))&&!isFilt(f));
   const hasC=f=>kindOf(f)!=="ddd",hasD=f=>kindOf(f)!=="cat";
   /* o card k já tem um arquivo do mesmo tipo que f? (Ouvidoria aceita vários) */
   const busy=(k,f)=>!isMulti(k)&&data.some(o=>o!==f&&o.assign===k&&((hasC(f)&&hasC(o))||(hasD(f)&&hasD(o))));
@@ -679,6 +683,57 @@ function buildCard(cfs,dfs,k){
     catFile:cfs.map(f=>f.name).join(" + "),catSheet:cfs.map(f=>f.r.cat.sheet).join(" + "),journeys,mapped,unm:unm.sort((a,b)=>(b.v||0)-(a.v||0)),
     nRows:rows.length,dd,parts,warnFiles,date:cfs[0].r.cat.meta.ini||null};
 }
+/* ===== VOC porquê: VOCs que mais aparecem nas ligações de um motivo (arquivos filtrados por categoria) ===== */
+function vocFiles(k){
+  const l=FILES.filter(f=>f.assign==="voc"&&f.vocK===k&&isFilt(f));
+  const cat=l.filter(f=>kindOf(f)!=="ddd").slice(-1)[0]||null;if(!cat)return null;
+  const fk=norm(cat.r.meta.catFilter),ds=l.filter(f=>kindOf(f)==="ddd"),
+    ddd=ds.filter(f=>norm(f.r.meta.catFilter)===fk).slice(-1)[0]||ds.slice(-1)[0]||(kindOf(cat)==="ambos"?cat:null);
+  return{cat,ddd};
+}
+const VOC_C=new Map();
+function vocCalc(k){
+  const g=vocFiles(k);if(!g)return null;
+  const key=[g.cat.id,g.ddd?g.ddd.id:"",SEG,REFV].join("|"),c=VOC_C.get(k);
+  if(c&&c.key===key)return c.v;
+  const v=vocBuild(g);VOC_C.set(k,{key,v});return v;
+}
+const vocRaw=n=>String(n).trim().replace(/^voc[_\s-]+(?:[a-zà-ú]+_(?:motivo|dor)_)?/i,"")||String(n);
+function vocBuild(g){
+  const C=g.cat.r.cat,D=g.ddd?g.ddd.r.ddd:null,dp=SEG==="movel"?REF.movel:REF.hfc;
+  const total=D?(D.meta.inter||D.n):(C.total||null);
+  const filt=g.cat.r.meta.catFilter,fn=norm(filt),fm=dp.get(fn),base=fm?fm.l:vocRaw(filt);
+  const frac=C.rows.map(r=>r.p).filter(x=>x!=null),isFrac=frac.length>0&&Math.max(...frac)<=1.0001;
+  const by=new Map();
+  for(const row of C.rows){
+    const n=String(row.n).trim();if(!/^voc[_\s-]/i.test(n))continue;
+    const nk=norm(n);if(nk===fn)continue;
+    const m=dp.get(nk);if(fm&&m&&norm(m.l)===norm(fm.l))continue;
+    const hasV=row.v!=null&&row.v>0,hasP=row.p!=null&&row.p>0;if(!hasV&&!hasP)continue;
+    if(total&&hasV&&row.v>=total)continue;                       /* 100% = é o próprio motivo filtrado */
+    const label=m?m.l:vocRaw(n),jor=m?m.j:"",gk=norm(label)+"|"+jor,o=by.get(gk);
+    if(o){o.nomes.push(n);o.v+=row.v||0;if(row.p!=null)o.p=(o.p||0)+row.p}
+    else by.set(gk,{label,jor,nomes:[n],v:row.v||0,p:row.p});
+  }
+  const items=[];
+  for(const o of by.values()){
+    let val=o.v,ddd=null;
+    if(D){
+      const names=[...new Set(o.nomes.map(norm))],lists=names.map(nm=>D.cols[nm]).filter(Boolean);
+      if(lists.length){const mark=new Uint8Array(D.n),cnt={};let n=0,ni=0,q=0;
+        for(const L of lists)for(let i=0;i<L.length;i++){const r=L[i];if(mark[r])continue;mark[r]=1;q++;const cd=D.codes[r];if(cd){const d=D.dl[cd-1];cnt[d]=(cnt[d]||0)+1;n++}else ni++}
+        val=q;
+        if(n)ddd={n,ni,top:Object.keys(cnt).sort((a,b)=>cnt[b]-cnt[a]||a.localeCompare(b)).slice(0,3).map(d=>({d,uf:REF.uf[d]||"",q:cnt[d],p:cnt[d]/n*100}))};
+      }
+    }
+    let pct=total&&val?val/total*100:(o.p!=null?(isFrac?o.p*100:o.p):null);
+    if(pct==null||!isFinite(pct)||pct<=0)continue;
+    if(total&&val>=total)continue;
+    items.push({label:o.label,jor:o.jor,val,pct,nomes:o.nomes,ddd});
+  }
+  items.sort((a,b)=>b.pct-a.pct||a.label.localeCompare(b.label));
+  return{filter:filt,base,total,totalSrc:D?"ddd":(total?"categorias":null),items,catFile:g.cat.name,dddFile:g.ddd?g.ddd.name:null};
+}
 /* ===== Financeiro: boletim com maior % no tema + top 5 motivos financeiros dele ===== */
 let FIN_SEL=null;
 const isFin=j=>norm(j.title).includes("financ");
@@ -726,7 +781,7 @@ function finDrillCalc(p,top1,dfs){
       for(const k of nm(it)){const L=D.cols[k];if(!L)continue;
         for(let i=0;i<L.length;i++){const r=L[i];if(!m[r]||seen[r])continue;seen[r]=1;q++;
           const c=D.codes[r];if(c){const d=D.dl[c-1];cnt[d]=(cnt[d]||0)+1;nd++}}}});
-    if(q>0)all.push({label:it.label,pct:q/n1*100,val:q,jor:j.title,
+    if(q>0&&q<n1)all.push({label:it.label,pct:q/n1*100,val:q,jor:j.title,
       ddd:nd?{n:nd,ni:q-nd,top:Object.keys(cnt).sort((a,b)=>cnt[b]-cnt[a]||a.localeCompare(b)).slice(0,3).map(d=>({d,uf:REF.uf[d]||"",q:cnt[d],p:cnt[d]/nd*100}))}:null});
   }
   out.items=all.sort((a,b)=>b.val-a.val||a.label.localeCompare(b.label)).slice(0,5);
@@ -800,15 +855,15 @@ function renderFiles(){
   const ord=f=>{const i=BOL.findIndex(b=>b.k===f.assign);return(i<0?99:i)*10+(kindOf(f)==="ddd"?1:0)};
   $("files").innerHTML=FILES.slice().sort((a,b)=>ord(a)-ord(b)||a.name.localeCompare(b.name)).map(f=>{
     const k=kindOf(f);
-    const opts=BOL.map(b=>`<option value="${b.k}"${f.assign===b.k?" selected":""}>${b.tab}</option>`).join("")+`<option value="skip"${f.assign==="skip"?" selected":""}>Ignorar</option>`;
+    const opts=(isFilt(f)?BOL.map(b=>`<option value="voc:${b.k}"${f.assign==="voc"&&f.vocK===b.k?" selected":""}>VOC · ${b.tab}</option>`):BOL.map(b=>`<option value="${b.k}"${f.assign===b.k?" selected":""}>${b.tab}</option>`)).join("")+`<option value="skip"${f.assign==="skip"?" selected":""}>Ignorar</option>`;
     const cf=conflicts().find(c=>c.files.includes(f)&&c.files[c.files.length-1]!==f);
-    const note=f.retAmb&&f.assign==="skip"?` · <span class="warn">Retenção sem “Pós” ou “Controle” no nome: escolha Retenção Pós ou Retenção Controle no seletor.</span>`:cf?` · <span class="warn">ignorado: o ${cf.b.tab} já tem outro arquivo de ${cf.kind} (${esc(cf.files[cf.files.length-1].name)}). Troque o card no seletor.</span>`:"";
+    const note=isFilt(f)&&f.assign==="voc"?` · <span class="kt">VOC porquê</span> filtrado por “${esc(f.r.meta.catFilter)}”${f.vocK?"":` · <span class="warn">escolha o boletim no seletor</span>`}`:f.retAmb&&f.assign==="skip"?` · <span class="warn">Retenção sem “Pós” ou “Controle” no nome: escolha Retenção Pós ou Retenção Controle no seletor.</span>`:cf?` · <span class="warn">ignorado: o ${cf.b.tab} já tem outro arquivo de ${cf.kind} (${esc(cf.files[cf.files.length-1].name)}). Troque o card no seletor.</span>`:"";
     return `<div class="f${f.err||cf?" bad":""}" data-id="${f.id}"><div class="fi"><b title="${esc(f.name)}">${esc(f.name)}</b><small>${fileInfo(f)}${note}</small></div>`+
       (["cat","ddd","ambos"].includes(k)?`<select aria-label="Boletim deste arquivo">${opts}</select>`:"")+
       `<button type="button" class="x" aria-label="Remover arquivo" title="Remover">×</button></div>`;
   }).join("");
   const cmap=BOL.map(b=>{const c=catFiles(b.k).length,d=dddFiles(b.k).length;
-    return `<span class="cs${c?" ok":""}"><b>${b.tab}</b> ${c?"categorias "+(c>1?c+"×":"✓"):"sem categorias"} · ${d?"DDD "+(d>1?d+"×":"✓"):"sem DDD"}</span>`}).join("");
+    return `<span class="cs${c?" ok":""}"><b>${b.tab}</b> ${c?"categorias "+(c>1?c+"×":"✓"):"sem categorias"} · ${d?"DDD "+(d>1?d+"×":"✓"):"sem DDD"}${vocFiles(b.k)?" · VOC ✓":""}</span>`}).join("");
   $("cardmap").innerHTML=FILES.length?cmap:"";
   const m=REF.meta;
   $("refline").innerHTML=hasBase()
@@ -854,7 +909,14 @@ function renderData(){
   }).join("");
   $("grid").innerHTML=cards||'<div class="card empty" style="grid-column:1/-1">Nenhum motivo encontrado para esse filtro.</div>';
 }
-function finBlock(o){
+function vocHtml(k){
+  const v=vocCalc(k);if(!v)return"";
+  const its=v.items.slice(0,10),mx=Math.max(...its.map(i=>i.pct),0.01);
+  return `<section class="card" style="grid-column:1/-1"><div class="ch"><b>VOC porquê · ${esc(v.base)}</b><em>${v.total?fint(v.total)+" interações do arquivo filtrado":"arquivo filtrado"}</em></div><div class="cb">`+
+    (its.length?its.map((i,n)=>barRow(i,n,mx)).join("")+`<div class="more">% = interações com “${esc(v.base)}” que também têm o VOC · a imagem leva os 5 primeiros${v.totalSrc==="categorias"?" · sem arquivo de DDD filtrado: % sobre o total do arquivo de categorias":""}</div>`:`<div class="more">Nenhum outro VOC apareceu nesse arquivo.</div>`)+`</div></section>`;
+}
+const finBlock=o=>finBlock0(o)+vocHtml(o.b.k);
+function finBlock0(o){
   const top5=o.items.slice(0,5),max=Math.max(...top5.map(i=>i.pct),0.01),dr=finDrill(o);
   if(dr){
     const mx=Math.max(...dr.items.map(i=>i.pct),0.01);
@@ -875,7 +937,9 @@ function renderFin(FI){
   $("val").innerHTML=`<div class="tools"><label>Boletim de origem (maior motivo financeiro):</label>${chips}</div>`+
     (FI.manual?`<div class="wbox">Você escolheu ${esc(p.b.tab)}; o de maior % financeiro é ${esc(FI.win.b.tab)} (${fmt(FI.win.top)}). Clique nele para voltar ao automático.</div>`:"")+
     (FI.all?`<div class="wbox">“Todos” marcado: a imagem traz um card Financeiro para cada boletim (${esc(sorted.map(o=>o.b.tab).join(", "))}). Clique em “Todos” de novo para voltar ao automático.</div>`:"");
-  $("grid").innerHTML=(FI.all?sorted:[p]).map(finBlock).join("");
+  const shown=FI.all?sorted:[p],miss=BOL.filter(b=>vocFiles(b.k)&&!shown.some(o=>o.b.k===b.k));
+  if(miss.length)$("val").innerHTML+=`<div class="wbox">Há arquivos de “VOC porquê” para ${esc(miss.map(b=>b.tab).join(", "))}: escolha esse boletim (ou “Todos”) acima para ver os VOCs.</div>`;
+  $("grid").innerHTML=shown.map(finBlock).join("");
 }
 function finDrillHtml(dr,t1){
   const nome=t1?t1.label:"";
@@ -906,7 +970,7 @@ function renderSide(){
     (woD.length?"Com DDD: "+wD.map(b=>b.tab).join(", ")+" · sem DDD: "+woD.map(b=>b.tab).join(", "):"Todos os boletins com DDD");
   $("c3").className="ci"+(hasDate?" ok":"");$("c3s").textContent=hasDate?$("dt").value.split("-").reverse().join("/")+(hrTxt()?" · "+hrTxt():"")+($("dtSrc").textContent?" ("+$("dtSrc").textContent+")":""):"Informe a data no passo 1";
   $("gen").disabled=!ready||!hasBase();
-  $("genFin").hidden=!$("optFin").checked;$("genFin").disabled=!ready||!hasBase()||!finInfo();
+  $("optVoc").disabled=!$("optFin").checked;$("genFin").hidden=!$("optFin").checked;$("genFin").disabled=!ready||!hasBase()||!finInfo();
   if(!hasBase()&&FILES.length){$("sS").textContent="Falta a base DePara: carregue a planilha Dado_Informativos_de_base no passo 1";$("pill").textContent="Sem base";$("pill").className="pill"}
   $("s2").classList.toggle("locked",!filled.length);$("s3").classList.toggle("locked",!filled.length);
 }
@@ -950,7 +1014,12 @@ function gerar(scroll){
     if(dr){const lb=dr.base.label,sh=lb.length>26?lb.slice(0,25).trimEnd()+"…":lb;
       col.d.rest=o.items.slice(0,1);col.d.dr={items:dr.items};
       col.secs=[{k:"rest",t:"Top 1 motivo financeiro",n:1},{k:"dr",t:"Top 5 dentro de “"+sh+"”",n:5}]}
-    col.drill=!!dr;cols.push(col);
+    col.drill=!!dr;
+    const vv=$("optVoc").checked?vocCalc(o.b.k):null;
+    if(vv&&vv.items.length){const lb=vv.base,sh=lb.length>22?lb.slice(0,21).trimEnd()+"…":lb;
+      col.d.voc={items:vv.items.slice(0,5)};col.voc=true;
+      col.secs=col.secs.concat([{k:"voc",t:"VOC porquê · "+sh,n:Math.min(5,vv.items.length)}])}
+    cols.push(col);
   });
   if(!cols.length)return;
   const itemsOf=(d,k)=>!d?[]:k==="rest"?d.rest:(d[k]?d[k].items:[]);
@@ -977,11 +1046,13 @@ function gerar(scroll){
   const cardH=ry0-RGAP-(TOPH+PAD*0.75|0);
   const now=new Date();
   const footL="% = valor da categoria ÷ interações do arquivo de DDD  ·  medidor de 0 a 100%"+(anyD?"  ·  DDD: 3 principais por motivo":"")+(FI?(FI.all?"  ·  Financeiro: todos os boletins":"  ·  Financeiro: boletim com maior % no tema"):"");
-  const footN=FL.some(c=>c.drill)?"Top 5 dentro do 1º motivo: % = interações com o 1º motivo que também têm o motivo":null;
+  const footNs=[];if(FL.some(c=>c.drill))footNs.push("Top 5 dentro do 1º motivo: % = interações com o 1º motivo que também têm o motivo");
+  if(cols.some(c=>c.voc))footNs.push("VOC porquê: % = interações do motivo filtrado que também têm o VOC (arquivos filtrados por categoria)");
+  const footN=footNs.length?footNs:null;
   const footR=segName+"  ·  gerado em "+now.toLocaleDateString("pt-BR")+" "+now.toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"});
   const mcx=document.createElement("canvas").getContext("2d");mcx.font="11.5px "+FF;
   const footTwo=mcx.measureText(footL).width+mcx.measureText(footR).width+40>W-PAD*2;
-  const FOOT=(footTwo||footN?62:46)+(footN?18:0),H=TOPH+PAD+cardH+FOOT;
+  const FOOT=(footTwo||footN?62:46)+(footN?18*footN.length:0),H=TOPH+PAD+cardH+FOOT;
   const c=document.createElement("canvas");c.width=W*K;c.height=H*K;
   const x=c.getContext("2d");x.scale(K,K);
   const T=(s,X,Y,font,color,align)=>{x.font=font;x.fillStyle=color;x.textAlign=align||"left";x.textBaseline="alphabetic";x.fillText(s,X,Y)};
@@ -1082,7 +1153,7 @@ function gerar(scroll){
   });
 
   /* rodapé */
-  if(footTwo||footN){T(footL,W/2,H-FOOT+24,"11.5px "+FF,MUT,"center");T(footR,W/2,H-FOOT+42,"11.5px "+FF,MUT,"center");if(footN)T(footN,W/2,H-FOOT+60,"11.5px "+FF,MUT,"center")}
+  if(footTwo||footN){T(footL,W/2,H-FOOT+24,"11.5px "+FF,MUT,"center");T(footR,W/2,H-FOOT+42,"11.5px "+FF,MUT,"center");if(footN)footN.forEach((t,i)=>T(t,W/2,H-FOOT+60+18*i,"11.5px "+FF,MUT,"center"))}
   else{const fy=H-FOOT/2+4;T(footL,PAD,fy,"11.5px "+FF,MUT);T(footR,W-PAD,fy,"11.5px "+FF,MUT,"right")}
 
   const name="speech-analytics_"+SEG+"_"+dd.replace("/","-")+(hrTxt()?"_"+hrTxt().replace(/[^\w]+/g,""):"")+(onlyFin?"_financeiro":"")+".png";
@@ -1122,7 +1193,7 @@ drop.addEventListener("drop",e=>addFiles(e.dataTransfer.files));
 ["dragover","drop"].forEach(ev=>window.addEventListener(ev,e=>e.preventDefault()));
 $("files").addEventListener("change",e=>{
   const row=e.target.closest(".f");if(!row||e.target.tagName!=="SELECT")return;
-  const f=FILES.find(x=>x.id==row.dataset.id);if(f){f.assign=e.target.value;f.manual=true;ACTIVE=null;refresh()}
+  const f=FILES.find(x=>x.id==row.dataset.id);if(f){const v=e.target.value;if(v.startsWith("voc:")){f.assign="voc";f.vocK=v.slice(4)}else f.assign=v;f.manual=true;ACTIVE=null;refresh()}
 });
 $("files").addEventListener("click",e=>{
   const row=e.target.closest(".f");if(!row||!e.target.classList.contains("x"))return;
@@ -1139,7 +1210,7 @@ $("dt").oninput=()=>{DATE_TOUCHED=true;$("dtSrc").textContent=""};
 $("dt").onchange=refresh;
 let HR_TOUCHED=false;
 $("hr").oninput=()=>{HR_TOUCHED=true;refresh()};
-$("optDDD").onchange=$("optCa").onchange=$("optFin").onchange=()=>{if(!$("optFin").checked)GEN_MODE="all";renderSide();if(GEN)gerar(false)};
+$("optDDD").onchange=$("optCa").onchange=$("optFin").onchange=$("optVoc").onchange=()=>{if(!$("optFin").checked)GEN_MODE="all";renderSide();if(GEN)gerar(false)};
 $("segR").onchange=()=>{setSeg("residencial",true);refresh()};
 $("segM").onchange=()=>{setSeg("movel",true);refresh()};
 /* limpar tudo: arquivos, imagem, data, horário, busca e segmento (a base DePara salva continua) */
@@ -1150,7 +1221,7 @@ function limparTudo(){
   const t=new Date();$("dt").value=t.getFullYear()+"-"+String(t.getMonth()+1).padStart(2,"0")+"-"+String(t.getDate()).padStart(2,"0");
   $("dtSrc").textContent="";$("hr").value="";
   V.q="";V.zeros=false;V.all=false;$("q").value="";$("zeros").checked=false;$("all").textContent="Ver todos os motivos";
-  $("optDDD").checked=true;$("optCa").checked=true;$("optFin").checked=true;FIN_SEL=null;
+  $("optDDD").checked=true;$("optCa").checked=true;$("optFin").checked=true;$("optVoc").checked=true;FIN_SEL=null;
   setSeg("residencial");
   $("pv").innerHTML='<div class="ph">Clique em “Gerar imagem” no resumo ao lado.</div>';
   $("dl").disabled=$("cp").disabled=$("dl2").disabled=true;$("outMsg").textContent="";
