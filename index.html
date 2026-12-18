@@ -256,7 +256,7 @@ select,input[type=date],input[type=text]{font:inherit;font-size:13px;border:1px 
     </section>
 
     <section class="step locked" id="s3">
-      <div class="sh"><span class="n">3</span><div><b>Imagem do boletim</b><small>Um card por boletim carregado (boletim sem arquivo fica fora): top 5 com medidor e DDDs, e o top 2 de Experiência do Cliente e Cancelamento. Retenção mostra só o top 5 das categorias da sua base. O card Financeiro traz o top 5 motivos financeiros do boletim com maior % no tema.</small></div></div>
+      <div class="sh"><span class="n">3</span><div><b>Imagem do boletim</b><small>Um card por boletim carregado (boletim sem arquivo fica fora): top 5 com medidor e DDDs, e o top 2 de Experiência do Cliente e Cancelamento. Retenção mostra só o top 5 das categorias da sua base. O card Financeiro traz o top 5 motivos financeiros de cada boletim marcado no Financeiro (passo 2).</small></div></div>
       <div class="sb">
         <div class="opts"><label><input type="checkbox" id="segR" checked> Residencial</label><label><input type="checkbox" id="segM"> Móvel</label><span class="osep"></span><label><input type="checkbox" id="optDDD" checked> Mostrar DDD</label><label><input type="checkbox" id="optCa" checked> Incluir Cancelamento</label><label><input type="checkbox" id="optFin" checked> Incluir Financeiro</label><label><input type="checkbox" id="optVoc"> Incluir VOC</label></div>
         <div id="pv"><div class="ph">Clique em “Gerar imagem” no resumo ao lado.</div></div>
@@ -567,7 +567,9 @@ let FILES=[],NEXT=1,ACTIVE=null,LAST=null,GEN=false,GEN_MODE="all",DATE_TOUCHED=
 const V={q:"",all:false,zeros:false};
 const kindOf=f=>!f.r?"erro":f.r.cat&&f.r.ddd?"ambos":f.r.cat?"cat":f.r.ddd?"ddd":f.r.ref?"ref":"erro";
 /* arquivo com "VOC" no nome (maiúsculo ou minúsculo): é o 2º arquivo, alimenta só o "VOC porquê" do Financeiro e nunca entra nos cards gerais */
-const isFilt=f=>!!(f.r&&/voc/i.test(f.name)&&["cat","ddd","ambos"].includes(kindOf(f)));
+/* DDD completo com "VOC" no nome (ex.: MASSIVO_18_12_12h_DDD_VOC): é só o arquivo de DDD do boletim (todas as interações, sem filtro "Category" no cabeçalho), entra como DDD normal */
+const isFullDDD=f=>!!(f.r&&kindOf(f)==="ddd"&&!f.r.meta.catFilter);
+const isFilt=f=>!!(f.r&&/voc/i.test(f.name)&&["cat","ddd","ambos"].includes(kindOf(f))&&!isFullDDD(f));
 const keyStr=s=>norm(s).replace(/\.(xlsx|xlsm|xls|csv)$/,"").replace(/[_\-.()]+/g," ");
 const stem=f=>keyStr(f.name).replace(/\bddd\b/g,"").replace(/\s+/g," ").trim();
 /* parte do arquivo no Móvel: Pré ou Pós e Controle (só a Ouvidoria tem essa divisão) */
@@ -707,7 +709,14 @@ function vocFiles(k){
   const cat=cs.filter(hit).slice(-1)[0]||cs.slice(-1)[0];
   const fk=norm(cat.r.meta.catFilter||""),ds=l.filter(f=>kindOf(f)==="ddd"),
     ddd=ds.filter(f=>fk&&norm(f.r.meta.catFilter||"")===fk).slice(-1)[0]||ds.slice(-1)[0]||(kindOf(cat)==="ambos"?cat:null);
-  return{cat,ddd};
+  let gs=[{cat,ddd}];
+  /* Ouvidoria: vale cada par de arquivos VOC (ex.: Pré e Pós/Controle), somados */
+  if(isMulti(k)){
+    gs=cs.map(c=>({cat:c,ddd:kindOf(c)==="ambos"?c:(ds.find(o=>stem(o)===stem(c))||null)}));
+    const used=new Set(gs.map(x=>x.ddd).filter(Boolean)),rest=ds.filter(o=>!used.has(o));
+    gs.forEach(x=>{if(!x.ddd&&rest.length)x.ddd=rest.shift()});
+  }
+  return{cat,ddd,gs};
 }
 const VOC_C=new Map();
 function vocCalc(k){
@@ -715,39 +724,45 @@ function vocCalc(k){
   /* motivo filtrado do arquivo VOC: cabeçalho "Category:" se houver; senão o 1º motivo financeiro do boletim (arquivo geral) */
   const fc=finCands().find(o=>o.b.k===k),t1=fc&&fc.items[0],filt=g.cat.r.meta.catFilter||(t1?t1.nomes[0]:""),
     tn=new Set([filt,...(t1?t1.nomes:[])].filter(Boolean).map(norm));
-  const key=[g.cat.id,g.ddd?g.ddd.id:"",SEG,REFV,filt].join("|"),c=VOC_C.get(k);
+  const key=[g.gs.map(x=>x.cat.id+":"+(x.ddd?x.ddd.id:"")).join(","),SEG,REFV,filt].join("|"),c=VOC_C.get(k);
   if(c&&c.key===key)return c.v;
   const v=vocBuild(g,filt,tn);VOC_C.set(k,{key,v});return v;
 }
 const vocRaw=n=>String(n).trim().replace(/^vo[oc][_\s-]+(?:[a-zà-ú]+_(?:motivo|dor)_)?/i,"")||String(n);
 function vocBuild(g,filt,tn){
-  const C=g.cat.r.cat,D=g.ddd?g.ddd.r.ddd:null,dp=SEG==="movel"?REF.movel:REF.hfc;
-  const total=D?(D.meta.inter||D.n):(C.total||null);
+  const dp=SEG==="movel"?REF.movel:REF.hfc;
+  const gt=(g.gs||[g]).map(x=>{const C=x.cat.r.cat,D=x.ddd?x.ddd.r.ddd:null;return{C,D,total:D?(D.meta.inter||D.n):(C.total||null)}});
+  const total=gt.every(x=>x.total)?gt.reduce((s,x)=>s+x.total,0):null,anyD=gt.some(x=>x.D);
   const fn=norm(filt),fm=dp.get(fn),base=filt?(fm?fm.l:vocRaw(filt)):"Financeiro";
-  const frac=C.rows.map(r=>r.p).filter(x=>x!=null),isFrac=frac.length>0&&Math.max(...frac)<=1.0001;
   const by=new Map();
-  for(const row of C.rows){
-    const n=String(row.n).trim();if(!/^vo[oc][_\s-]/i.test(n))continue;
-    const nk=norm(n);if(nk===fn||tn.has(nk))continue;
-    const m=dp.get(nk);if(fm&&m&&norm(m.l)===norm(fm.l))continue;
-    const hasV=row.v!=null&&row.v>0,hasP=row.p!=null&&row.p>0;if(!hasV&&!hasP)continue;
-    if(total&&hasV&&row.v>=total)continue;                       /* 100% = é o próprio motivo filtrado */
-    const label=m?m.l:vocRaw(n),jor=m?m.j:"",gk=norm(label)+"|"+jor,o=by.get(gk);
-    if(o){o.nomes.push(n);o.v+=row.v||0;if(row.p!=null)o.p=(o.p||0)+row.p}
-    else by.set(gk,{label,jor,nomes:[n],v:row.v||0,p:row.p});
+  for(const x of gt){
+    const C=x.C,frac=C.rows.map(r=>r.p).filter(y=>y!=null),isFrac=frac.length>0&&Math.max(...frac)<=1.0001;
+    for(const row of C.rows){
+      const n=String(row.n).trim();if(!/^vo[oc][_\s-]/i.test(n))continue;
+      const nk=norm(n);if(nk===fn||tn.has(nk))continue;
+      const m=dp.get(nk);if(fm&&m&&norm(m.l)===norm(fm.l))continue;
+      const hasV=row.v!=null&&row.v>0,hasP=row.p!=null&&row.p>0;if(!hasV&&!hasP)continue;
+      if(x.total&&hasV&&row.v>=x.total)continue;                       /* 100% = é o próprio motivo filtrado */
+      const label=m?m.l:vocRaw(n),jor=m?m.j:"",gk=norm(label)+"|"+jor,o=by.get(gk),pp=row.p!=null?(isFrac?row.p*100:row.p):null;
+      if(o){o.nomes.push(n);o.v+=row.v||0;if(pp!=null)o.p=(o.p||0)+pp}
+      else by.set(gk,{label,jor,nomes:[n],v:row.v||0,p:pp});
+    }
   }
   const items=[];
   for(const o of by.values()){
     let val=o.v,ddd=null;
-    if(D){
-      const names=[...new Set(o.nomes.map(norm))],lists=names.map(nm=>D.cols[nm]).filter(Boolean);
-      if(lists.length){const mark=new Uint8Array(D.n),cnt={};let n=0,ni=0,q=0;
+    if(anyD){
+      const names=[...new Set(o.nomes.map(norm))],cnt={};let n=0,ni=0,q=0,found=false;
+      for(const x of gt){const D=x.D;if(!D)continue;
+        const lists=names.map(nm=>D.cols[nm]).filter(Boolean);if(!lists.length)continue;found=true;
+        const mark=new Uint8Array(D.n);
         for(const L of lists)for(let i=0;i<L.length;i++){const r=L[i];if(mark[r])continue;mark[r]=1;q++;const cd=D.codes[r];if(cd){const d=D.dl[cd-1];cnt[d]=(cnt[d]||0)+1;n++}else ni++}
-        val=q;
+      }
+      if(found){val=q;
         if(n)ddd={n,ni,top:Object.keys(cnt).sort((a,b)=>cnt[b]-cnt[a]||a.localeCompare(b)).slice(0,3).map(d=>({d,uf:REF.uf[d]||"",q:cnt[d],p:cnt[d]/n*100}))};
       }
     }
-    let pct=total&&val?val/total*100:(o.p!=null?(isFrac?o.p*100:o.p):null);
+    let pct=total&&val?val/total*100:(o.p!=null?o.p:null);
     if(pct==null||!isFinite(pct)||pct<=0)continue;
     if(total&&val>=total)continue;
     items.push({label:o.label,jor:o.jor,val,pct,nomes:o.nomes,ddd});
@@ -756,7 +771,7 @@ function vocBuild(g,filt,tn){
   for(let i=items.length-1;i>=0;i--){const it=items[i];
     if(!(norm(it.jor||"").includes("financ")||it.nomes.some(n=>/^vo[oc][_\s-]+finan/i.test(String(n).trim()))))items.splice(i,1)}
   items.sort((a,b)=>b.pct-a.pct||a.label.localeCompare(b.label));
-  return{filter:filt,base,total,totalSrc:D?"ddd":(total?"categorias":null),items,catFile:g.cat.name,dddFile:g.ddd?g.ddd.name:null};
+  return{filter:filt,base,total,totalSrc:anyD?"ddd":(total?"categorias":null),items,catFile:(g.gs||[g]).map(x=>x.cat.name).join(" + "),dddFile:(g.gs||[g]).filter(x=>x.ddd).map(x=>x.ddd.name).join(" + ")||null};
 }
 /* ===== Financeiro: boletim com maior % no tema + top 5 motivos financeiros dele ===== */
 let FIN_SEL="all";
@@ -775,10 +790,11 @@ function finCands(){
 function finInfo(){
   const cs=finCands();if(!cs.length)return null;
   const win=cs.reduce((m,o)=>o.top>m.top?o:m,cs[0]);
-  const all=FIN_SEL==="all"&&cs.length>1;
-  const sel=FIN_SEL&&FIN_SEL!=="all"&&cs.find(o=>o.b.k===FIN_SEL);
-  const pick=sel||win;
-  return{cands:cs,pick,win,manual:!!sel&&sel!==win,all,drill:finDrill(pick)};
+  const byTop=a=>a.slice().sort((x,y)=>y.top-x.top);
+  const sels=Array.isArray(FIN_SEL)?cs.filter(o=>FIN_SEL.includes(o.b.k)):[];
+  const list=FIN_SEL==="all"&&cs.length>1?byTop(cs):sels.length?byTop(sels):[win];
+  const all=list.length>1,pick=list[0];
+  return{cands:cs,pick,win,list,manual:list.length===1&&pick!==win,all,allSel:FIN_SEL==="all"&&cs.length>1,drill:finDrill(pick)};
 }
 /* Top 5 dentro do 1º motivo financeiro: entre as interações que têm o 1º motivo (arquivo de DDD),
    quais outros motivos mais aparecem junto. % = interações com o 1º motivo que também têm o motivo. */
@@ -798,7 +814,7 @@ function finDrillCalc(p,top1,dfs){
     for(let i=0;i<D.n;i++)if(m[i])n1++;return m});
   const out={base:top1,n:n1,items:[]};if(!n1)return out;
   const all=[];
-  for(const j of p.c.journeys)for(const it of j.items){
+  for(const j of p.c.journeys.filter(isFin))for(const it of j.items){
     if(it===top1)continue;
     let q=0,nd=0;const cnt={};
     Ds.forEach((D,di)=>{const m=marks[di],seen=new Uint8Array(D.n);
@@ -944,7 +960,7 @@ function finBlock0(o){
   const top5=o.items.slice(0,5),max=Math.max(...top5.map(i=>i.pct),0.01),dr=finDrill(o);
   if(dr){
     const mx=Math.max(...dr.items.map(i=>i.pct),0.01);
-    return `<section class="card" style="grid-column:1/-1"><div class="ch"><b>Financeiro · ${esc(o.b.tab)}</b><em>top 1 + top 5 dentro dele</em></div><div class="cb">${barRow(top5[0],0,top5[0].pct||0.01)}`+
+    return `<section class="card" style="grid-column:1/-1"><div class="ch"><b>Financeiro · ${esc(o.b.tab)}</b><em>top 5 + top 5 dentro do top 1</em></div><div class="cb">${top5.map((i,k)=>barRow(i,k,max)).join("")}`+
       `<div class="more" style="border-top:1px solid #e5e7eb;margin-top:12px;padding-top:10px;text-align:left"><b>Top 5 dentro de ${esc(dr.base.label)}</b> · ${fint(dr.n)} interações com esse motivo</div>`+
       (dr.items.length?dr.items.map((i,k)=>barRow(i,k,mx)).join("")+`<div class="more">% = interações com “${esc(dr.base.label)}” que também têm o motivo</div>`:`<div class="more">Nenhum outro motivo apareceu nessas interações.</div>`)+`</div></section>`;
   }
@@ -954,14 +970,14 @@ function renderFin(FI){
   const cs=FI.cands,p=FI.pick,d=p.c;
   $("kp").innerHTML=
     `<div><span>Boletim com maior % financeiro</span><b>${esc(FI.win.b.tab)}</b><small>maior motivo: ${esc(FI.win.items[0].label)} · ${fmt(FI.win.top)}</small></div>`+
-    (FI.all?`<div><span>Boletins no Financeiro</span><b>${cs.length}</b><small>${esc(cs.map(o=>o.b.tab).join(", "))}</small></div>`:`<div><span>Total de interações</span><b>${d.total?fint(d.total):"—"}</b><small>${esc(p.b.tab)}${d.totalSrc==="ddd"?" · arquivo de DDD":""}</small></div>`)+
+    (FI.all?`<div><span>Boletins no Financeiro</span><b>${FI.list.length}</b><small>${esc(FI.list.map(o=>o.b.tab).join(", "))}</small></div>`:`<div><span>Total de interações</span><b>${d.total?fint(d.total):"—"}</b><small>${esc(p.b.tab)}${d.totalSrc==="ddd"?" · arquivo de DDD":""}</small></div>`)+
     `<div><span>Motivos financeiros</span><b>${p.items.length}</b><small>com ocorrência em ${esc(p.b.tab)}</small></div>`;
   const sorted=cs.slice().sort((a,b)=>b.top-a.top);
-  const chips=(cs.length>1?`<button type="button" class="btn k${FI.all?" on":""}" data-fin="all">Todos · ${cs.length} boletins</button>`:"")+sorted.map(o=>`<button type="button" class="btn k${o===p&&!FI.all?" on":""}" data-fin="${o.b.k}">${esc(o.b.tab)} · ${fmt(o.top)}</button>`).join("");
-  $("val").innerHTML=`<div class="tools"><label>Boletim de origem (maior motivo financeiro):</label>${chips}</div>`+
+  const chips=(cs.length>1?`<button type="button" class="btn k${FI.allSel?" on":""}" data-fin="all">Todos · ${cs.length} boletins</button>`:"")+sorted.map(o=>`<button type="button" class="btn k${!FI.allSel&&FI.list.includes(o)?" on":""}" data-fin="${o.b.k}">${esc(o.b.tab)} · ${fmt(o.top)}</button>`).join("");
+  $("val").innerHTML=`<div class="tools"><label>Boletins no Financeiro (marque um ou vários):</label>${chips}</div>`+
     (FI.manual?`<div class="wbox">Você escolheu ${esc(p.b.tab)}; o de maior % financeiro é ${esc(FI.win.b.tab)} (${fmt(FI.win.top)}). Clique nele para voltar ao automático.</div>`:"")+
-    (FI.all?`<div class="wbox">“Todos” marcado: a imagem traz um card Financeiro para cada boletim (${esc(sorted.map(o=>o.b.tab).join(", "))}). Clique em “Todos” de novo para voltar ao automático.</div>`:"");
-  const shown=FI.all?sorted:[p],miss=BOL.filter(b=>vocFiles(b.k)&&!shown.some(o=>o.b.k===b.k));
+    (FI.all?`<div class="wbox">${FI.allSel?"“Todos” marcado":"Selecionados"}: a imagem traz um card Financeiro para cada boletim (${esc(FI.list.map(o=>o.b.tab).join(", "))}). ${FI.allSel?"Clique em “Todos” de novo para voltar ao automático.":"Clique num boletim de novo para tirar da imagem."}</div>`:"");
+  const shown=FI.list,miss=BOL.filter(b=>vocFiles(b.k)&&!shown.some(o=>o.b.k===b.k));
   if(miss.length)$("val").innerHTML+=`<div class="wbox">Há arquivos de “VOC porquê” para ${esc(miss.map(b=>b.tab).join(", "))}: escolha esse boletim (ou “Todos”) acima para ver os VOCs.</div>`;
   $("grid").innerHTML=shown.map(finBlock).join("");
 }
@@ -1052,7 +1068,7 @@ function gerar(scroll){
   /* card Financeiro: top 5 motivos financeiros do boletim com maior % no tema */
   const finOn=$("optFin").checked,vocOn=$("optVoc").checked;
   const FI=(finOn||vocOn)?finInfo():null;
-  const FL=FI?(FI.all?FI.cands.slice().sort((x,y)=>y.top-x.top):[FI.pick]):[];
+  const FL=FI?FI.list:[],drWarn=[];
   FL.forEach(o=>{
     /* VOC porquê: independente do Financeiro; entra logo abaixo do Top 1 motivo financeiro */
     const vv=vocOn?vocCalc(o.b.k):null,hasV=!!(vv&&vv.items.length);
@@ -1061,9 +1077,14 @@ function gerar(scroll){
     if(hasV){const lb=vv.base,sh=lb.length>22?lb.slice(0,21).trimEnd()+"…":lb;
       vsec={k:"voc",t:"VOC porquê · "+sh,n:Math.min(5,vv.items.length)}}
     /* card Financeiro = Top 1 motivo financeiro + VOC porquê (sem o bloco "Top 5 dentro de ...") */
-    const col={b:{k:"fin",t:("FINANCEIRO · "+o.b.tab).toLocaleUpperCase("pt-BR")},d:{rest:o.items.slice(0,1),ex:null,ca:null},total:hasV&&vv.total?vv.total:o.c.total,parts:null,
-      sub:"Top motivos financeiros · boletim "+o.b.tab,secs:[{k:"rest",t:"Top 1 motivo financeiro",n:1}]};
+    const col={b:{k:"fin",t:("FINANCEIRO · "+o.b.tab).toLocaleUpperCase("pt-BR")},d:{rest:o.items.slice(0,5),ex:null,ca:null},total:hasV&&vv.total?vv.total:o.c.total,parts:null,
+      sub:"Top motivos financeiros · boletim "+o.b.tab,secs:[{k:"rest",t:"Top 5 motivos financeiros",n:Math.min(5,o.items.length)}]};
     col.drill=false;
+    /* só no modo "Gerar imagem só do Financeiro": Top 5 dentro do Top 1 motivo financeiro (antes do VOC) */
+    const dr=onlyFin?finDrill(o):null;
+    if(dr&&dr.items.length){const lb=dr.base.label,sh=lb.length>22?lb.slice(0,21).trimEnd()+"…":lb;
+      col.d.drill={items:dr.items.slice(0,5)};col.drill=true;col.secs.push({k:"drill",t:"Top 5 dentro de "+sh,n:Math.min(5,dr.items.length)})}
+    else if(onlyFin)drWarn.push(o.b.tab+(dr?" (nenhum outro motivo)":" (sem arquivo de DDD)"));
     if(vsec){col.d.voc={items:vv.items.slice(0,5)};col.voc=true;col.secs.push(vsec)}
     cols.push(col);
   });
@@ -1091,8 +1112,8 @@ function gerar(scroll){
   ROWS.forEach(r=>{const h=Math.max(...r.map(c=>c.cardH)),ox=Math.round((W-rowW(r))/2);r.forEach((c,i)=>{c.X=ox+i*(CW+GAP);c.Y=ry0});ry0+=h+RGAP});
   const cardH=ry0-RGAP-(TOPH+PAD*0.75|0);
   const now=new Date();
-  const footL="% = valor da categoria ÷ interações do arquivo de DDD  ·  medidor de 0 a 100%"+(anyD?"  ·  DDD: 3 principais por motivo":"")+(FI?(FI.all?"  ·  Financeiro: todos os boletins":"  ·  Financeiro: boletim com maior % no tema"):"");
-  const footNs=[];if(FL.some(c=>c.drill))footNs.push("Top 5 dentro do 1º motivo: % = interações com o 1º motivo que também têm o motivo");
+  const footL="% = valor da categoria ÷ interações do arquivo de DDD  ·  medidor de 0 a 100%"+(anyD?"  ·  DDD: 3 principais por motivo":"")+(FI?(FI.all?(FI.allSel?"  ·  Financeiro: todos os boletins":"  ·  Financeiro: boletins selecionados"):"  ·  Financeiro: boletim com maior % no tema"):"");
+  const footNs=[];if(cols.some(c=>c.drill))footNs.push("Top 5 dentro do 1º motivo: % = interações com o 1º motivo que também têm o motivo");
   if(cols.some(c=>c.voc))footNs.push("VOC porquê: % = interações do motivo filtrado que também têm o VOC (arquivos filtrados por categoria)");
   const footN=footNs.length?footNs:null;
   const footR=segName+"  ·  gerado em "+now.toLocaleDateString("pt-BR")+" "+now.toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"});
@@ -1206,7 +1227,7 @@ function gerar(scroll){
   c.toBlob(bl=>{
     LAST={blob:bl,name};GEN=true;
     $("pv").innerHTML='<img alt="Imagem dos boletins gerada">';$("pv").firstChild.src=URL.createObjectURL(bl);
-    $("outMsg").textContent=name;
+    $("outMsg").textContent=name+(drWarn.length?" · ATENÇÃO, sem Top 5 dentro do Top 1 em: "+drWarn.join(", ")+". Carregue os arquivos _DDD desses boletins.":"");
     $("dl").disabled=$("cp").disabled=$("dl2").disabled=false;
     if(scroll)$("s3").scrollIntoView({behavior:"smooth",block:"start"});
   },"image/png");
@@ -1248,7 +1269,9 @@ $("files").addEventListener("click",e=>{
 });
 $("refline").addEventListener("click",e=>{if(e.target.id==="refReset"){resetRef();CACHE.clear();refresh()}});
 $("tabs").addEventListener("click",e=>{const t=e.target.closest(".tab");if(!t)return;ACTIVE=t.dataset.k;renderData();renderSide()});
-$("val").addEventListener("click",e=>{const b=e.target.closest("[data-fin]");if(!b)return;const fi=finInfo();FIN_SEL=b.dataset.fin==="all"?(FIN_SEL==="all"?null:"all"):(fi&&fi.win.b.k===b.dataset.fin?null:b.dataset.fin);renderData();renderSide();if(GEN)gerar(false)});
+$("val").addEventListener("click",e=>{const b=e.target.closest("[data-fin]");if(!b)return;const fi=finInfo();const k=b.dataset.fin;
+  if(k==="all")FIN_SEL=FIN_SEL==="all"?null:"all";
+  else{let cur=Array.isArray(FIN_SEL)?FIN_SEL.slice():[];const i=cur.indexOf(k);if(i>=0)cur.splice(i,1);else cur.push(k);FIN_SEL=cur.length?cur:null}renderData();renderSide();if(GEN)gerar(false)});
 $("q").oninput=e=>{V.q=e.target.value;renderData()};
 $("zeros").onchange=e=>{V.zeros=e.target.checked;renderData()};
 $("all").onclick=()=>{V.all=!V.all;$("all").textContent=V.all?"Ver só os principais":"Ver todos os motivos";renderData()};
