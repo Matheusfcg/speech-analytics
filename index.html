@@ -131,6 +131,17 @@ select,input[type=date],input[type=text]{font:inherit;font-size:13px;border:1px 
 #cardmap .cs{font-size:12px;border:1px solid var(--bd);border-radius:8px;padding:5px 9px;color:var(--mut);background:var(--soft)}
 #cardmap .cs.ok{border-color:#e6b3b3;background:var(--red-l);color:var(--tx)}
 #cardmap .cs b{color:var(--red);margin-right:4px}
+#vocHint{margin-top:12px}
+#vocHint .vhb{border:1px solid var(--bd);border-radius:10px;background:var(--soft);padding:10px 12px;margin-top:8px}
+#vocHint .vhb:first-child{margin-top:0}
+#vocHint .vht{font-size:11.5px;font-weight:700;letter-spacing:.6px;color:var(--red);text-transform:uppercase;margin-bottom:6px}
+#vocHint .vhr{display:grid;grid-template-columns:minmax(0,1.2fr) 48px minmax(0,2fr);gap:10px;align-items:baseline;font-size:12.5px;padding:3px 0}
+#vocHint .vhr b{font-weight:600;color:var(--tx)}
+#vocHint .vhr em{font-style:normal;font-weight:700;color:var(--red);text-align:right}
+#vocHint .vhr code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11.5px;color:var(--tx);word-break:break-all}
+#vocHint .vhr .vno{color:var(--mut)}
+#vocHint .vhr .vok{color:#0f7a3b;font-weight:600;margin-left:6px;white-space:nowrap}
+#vocHint .vhn{font-size:11.5px;color:var(--mut);margin:0 0 8px}
 #refline{margin-top:10px;font-size:12px;color:var(--mut)}
 #refline b{color:var(--tx);font-weight:600}
 .lnk{border:0;background:none;color:var(--red);text-decoration:underline;padding:0;font-size:12px}
@@ -224,6 +235,7 @@ select,input[type=date],input[type=text]{font:inherit;font-size:13px;border:1px 
         </div>
         <div id="cardmap"></div>
         <div id="refline"></div>
+        <div id="vocHint"></div>
       </div>
     </section>
 
@@ -246,7 +258,7 @@ select,input[type=date],input[type=text]{font:inherit;font-size:13px;border:1px 
     <section class="step locked" id="s3">
       <div class="sh"><span class="n">3</span><div><b>Imagem do boletim</b><small>Um card por boletim carregado (boletim sem arquivo fica fora): top 5 com medidor e DDDs, e o top 2 de Experiência do Cliente e Cancelamento. Retenção mostra só o top 5 das categorias da sua base. O card Financeiro traz o top 5 motivos financeiros do boletim com maior % no tema.</small></div></div>
       <div class="sb">
-        <div class="opts"><label><input type="checkbox" id="segR" checked> Residencial</label><label><input type="checkbox" id="segM"> Móvel</label><span class="osep"></span><label><input type="checkbox" id="optDDD" checked> Mostrar DDD</label><label><input type="checkbox" id="optCa" checked> Incluir Cancelamento</label><label><input type="checkbox" id="optFin" checked> Incluir Financeiro</label><label><input type="checkbox" id="optVoc" checked> VOC porquê</label></div>
+        <div class="opts"><label><input type="checkbox" id="segR" checked> Residencial</label><label><input type="checkbox" id="segM"> Móvel</label><span class="osep"></span><label><input type="checkbox" id="optDDD" checked> Mostrar DDD</label><label><input type="checkbox" id="optCa" checked> Incluir Cancelamento</label><label><input type="checkbox" id="optFin" checked> Incluir Financeiro</label><label><input type="checkbox" id="optVoc"> Incluir VOC</label></div>
         <div id="pv"><div class="ph">Clique em “Gerar imagem” no resumo ao lado.</div></div>
         <div class="acts"><button type="button" class="btn" id="dl" disabled>Baixar PNG</button><button type="button" class="btn g" id="cp" disabled>Copiar imagem</button><span id="outMsg"></span></div>
       </div>
@@ -707,7 +719,7 @@ function vocCalc(k){
   if(c&&c.key===key)return c.v;
   const v=vocBuild(g,filt,tn);VOC_C.set(k,{key,v});return v;
 }
-const vocRaw=n=>String(n).trim().replace(/^voc[_\s-]+(?:[a-zà-ú]+_(?:motivo|dor)_)?/i,"")||String(n);
+const vocRaw=n=>String(n).trim().replace(/^vo[oc][_\s-]+(?:[a-zà-ú]+_(?:motivo|dor)_)?/i,"")||String(n);
 function vocBuild(g,filt,tn){
   const C=g.cat.r.cat,D=g.ddd?g.ddd.r.ddd:null,dp=SEG==="movel"?REF.movel:REF.hfc;
   const total=D?(D.meta.inter||D.n):(C.total||null);
@@ -715,7 +727,7 @@ function vocBuild(g,filt,tn){
   const frac=C.rows.map(r=>r.p).filter(x=>x!=null),isFrac=frac.length>0&&Math.max(...frac)<=1.0001;
   const by=new Map();
   for(const row of C.rows){
-    const n=String(row.n).trim();if(!/^voc[_\s-]/i.test(n))continue;
+    const n=String(row.n).trim();if(!/^vo[oc][_\s-]/i.test(n))continue;
     const nk=norm(n);if(nk===fn||tn.has(nk))continue;
     const m=dp.get(nk);if(fm&&m&&norm(m.l)===norm(fm.l))continue;
     const hasV=row.v!=null&&row.v>0,hasP=row.p!=null&&row.p>0;if(!hasV&&!hasP)continue;
@@ -740,14 +752,14 @@ function vocBuild(g,filt,tn){
     if(total&&val>=total)continue;
     items.push({label:o.label,jor:o.jor,val,pct,nomes:o.nomes,ddd});
   }
-  /* VOC porquê só com VOCs da jornada Financeiro (VOC_FINAN_...) */
+  /* VOC porquê só com itens da jornada Financeiro (VOC_FINAN_... e VOO_FINAN_...) */
   for(let i=items.length-1;i>=0;i--){const it=items[i];
-    if(!(norm(it.jor||"").includes("financ")||it.nomes.some(n=>/^voc[_\s-]+finan/i.test(String(n).trim()))))items.splice(i,1)}
+    if(!(norm(it.jor||"").includes("financ")||it.nomes.some(n=>/^vo[oc][_\s-]+finan/i.test(String(n).trim()))))items.splice(i,1)}
   items.sort((a,b)=>b.pct-a.pct||a.label.localeCompare(b.label));
   return{filter:filt,base,total,totalSrc:D?"ddd":(total?"categorias":null),items,catFile:g.cat.name,dddFile:g.ddd?g.ddd.name:null};
 }
 /* ===== Financeiro: boletim com maior % no tema + top 5 motivos financeiros dele ===== */
-let FIN_SEL=null;
+let FIN_SEL="all";
 const isFin=j=>norm(j.title).includes("financ");
 function finCands(){
   const out=[];
@@ -835,7 +847,7 @@ function detectHora(){
   return"";
 }
 function setSeg(s,manual){
-  FIN_SEL=null;
+  FIN_SEL="all";
   if(manual)SEG_TOUCHED=true;
   const changed=s!==SEG;SEG=s;
   BOL=ALLBOL.filter(b=>b.seg.includes(s==="movel"?"m":"r"));
@@ -919,13 +931,13 @@ function renderData(){
     const more=items.length>lim?`<div class="more">+ ${items.length-lim} motivos (use “Ver todos os motivos”)</div>`:"";
     return `<section class="card"><div class="ch"><b>${esc(j.title)}</b><em>${items.length} motivos</em></div><div class="cb">${items.slice(0,lim).map((i,k)=>barRow(i,k,max,d.mode==="ret")).join("")}${more}</div></section>`;
   }).join("");
-  $("grid").innerHTML=cards||'<div class="card empty" style="grid-column:1/-1">Nenhum motivo encontrado para esse filtro.</div>';
+  $("grid").innerHTML=(cards||'<div class="card empty" style="grid-column:1/-1">Nenhum motivo encontrado para esse filtro.</div>')+vocHtml(ACTIVE);
 }
 function vocHtml(k){
   const v=vocCalc(k);if(!v)return"";
   const its=v.items.slice(0,10),mx=Math.max(...its.map(i=>i.pct),0.01);
   return `<section class="card" style="grid-column:1/-1"><div class="ch"><b>VOC porquê · ${esc(v.base)}</b><em>${v.total?fint(v.total)+" interações do arquivo filtrado":"arquivo filtrado"}</em></div><div class="cb">`+
-    (its.length?its.map((i,n)=>barRow(i,n,mx)).join("")+`<div class="more">% = interações com “${esc(v.base)}” que também têm o VOC · a imagem leva os 5 primeiros${v.totalSrc==="categorias"?" · sem arquivo de DDD filtrado: % sobre o total do arquivo de categorias":""}</div>`:`<div class="more">Nenhum outro VOC apareceu nesse arquivo.</div>`)+`</div></section>`;
+    (its.length?its.map((i,n)=>barRow(i,n,mx)).join("")+`<div class="more">% = interações com “${esc(v.base)}” que também têm o VOC · com “Incluir VOC” marcado, a imagem leva os 5 primeiros${v.totalSrc==="categorias"?" · sem arquivo de DDD filtrado: % sobre o total do arquivo de categorias":""}</div>`:`<div class="more">Nenhum outro VOC apareceu nesse arquivo.</div>`)+`</div></section>`;
 }
 const finBlock=o=>finBlock0(o)+vocHtml(o.b.k);
 function finBlock0(o){
@@ -986,8 +998,28 @@ function renderSide(){
   if(!hasBase()&&FILES.length){$("sS").textContent="Falta a base DePara: carregue a planilha Dado_Informativos_de_base no passo 1";$("pill").textContent="Sem base";$("pill").className="pill"}
   $("s2").classList.toggle("locked",!filled.length);$("s3").classList.toggle("locked",!filled.length);
 }
+/* ===== Apontamento (só na tela, fora da imagem): VOC_FINAN do Financeiro que aparece no TOP 5 de cada boletim ===== */
+function vocNamesFor(label){
+  const raw=(SEG==="movel"?REF.raw.m:REF.raw.h)||[],lk=norm(label),out=[];
+  for(const r of raw){if(/^voc[_\s-]+finan/i.test(String(r[0]).trim())&&norm(r[2]||"").includes("financ")&&norm(r[1])===lk&&!out.includes(r[0]))out.push(r[0])}
+  return out;
+}
+function renderVocHint(){
+  const el=$("vocHint");if(!el)return;
+  const blocks=[];
+  for(const b of BOL){
+    const c=catFile(b.k)?CARD(b.k):null;if(!c||c.mode==="ret")continue;
+    const rows=pickData(c).rest.filter(i=>norm(i.jor||"").includes("financ"));
+    if(!rows.length)continue;
+    const loaded=new Set(FILES.filter(f=>f.assign==="voc"&&f.vocK===b.k&&isFilt(f)&&f.r&&f.r.meta.catFilter).map(f=>norm(f.r.meta.catFilter)));
+    blocks.push(`<div class="vhb"><div class="vht">${esc(b.t)}</div>`+rows.map(i=>{
+      const nm=vocNamesFor(i.label),ok=nm.some(n=>loaded.has(norm(n)));
+      return `<div class="vhr"><b>${esc(i.label)}</b><em>${fmtI(i.pct)}</em><span>${nm.length?nm.map(n=>`<code>${esc(n)}</code>`).join("<br>"):'<span class="vno">sem VOC_FINAN no DePara</span>'}${ok?'<span class="vok">✓ arquivo carregado</span>':""}</span></div>`}).join("")+`</div>`);
+  }
+  el.innerHTML=blocks.length?`<p class="vhn">VOC do Financeiro que aparecem no TOP 5 de cada boletim (para filtrar e carregar o arquivo VOC; não vai na imagem):</p>`+blocks.join(""):"";
+}
 function refresh(){
-  renderFiles();renderData();renderSide();
+  renderFiles();renderData();renderSide();renderVocHint();
   if(GEN){if(BOL.some(b=>catFile(b.k)))gerar(false);else{GEN=false;LAST=null;$("pv").innerHTML='<div class="ph">Clique em “Gerar imagem” no resumo ao lado.</div>';$("dl").disabled=$("cp").disabled=$("dl2").disabled=true;$("outMsg").textContent=""}}
 }
 
@@ -1029,7 +1061,7 @@ function gerar(scroll){
     if(hasV){const lb=vv.base,sh=lb.length>22?lb.slice(0,21).trimEnd()+"…":lb;
       vsec={k:"voc",t:"VOC porquê · "+sh,n:Math.min(5,vv.items.length)}}
     /* card Financeiro = Top 1 motivo financeiro + VOC porquê (sem o bloco "Top 5 dentro de ...") */
-    const col={b:{k:"fin",t:("FINANCEIRO · "+o.b.tab).toLocaleUpperCase("pt-BR")},d:{rest:o.items.slice(0,1),ex:null,ca:null},total:o.c.total,parts:null,
+    const col={b:{k:"fin",t:("FINANCEIRO · "+o.b.tab).toLocaleUpperCase("pt-BR")},d:{rest:o.items.slice(0,1),ex:null,ca:null},total:hasV&&vv.total?vv.total:o.c.total,parts:null,
       sub:"Top motivos financeiros · boletim "+o.b.tab,secs:[{k:"rest",t:"Top 1 motivo financeiro",n:1}]};
     col.drill=false;
     if(vsec){col.d.voc={items:vv.items.slice(0,5)};col.voc=true;col.secs.push(vsec)}
@@ -1235,7 +1267,7 @@ function limparTudo(){
   const t=new Date();$("dt").value=t.getFullYear()+"-"+String(t.getMonth()+1).padStart(2,"0")+"-"+String(t.getDate()).padStart(2,"0");
   $("dtSrc").textContent="";$("hr").value="";
   V.q="";V.zeros=false;V.all=false;$("q").value="";$("zeros").checked=false;$("all").textContent="Ver todos os motivos";
-  $("optDDD").checked=true;$("optCa").checked=true;$("optFin").checked=true;$("optVoc").checked=true;FIN_SEL=null;
+  $("optDDD").checked=true;$("optCa").checked=true;$("optFin").checked=true;$("optVoc").checked=false;FIN_SEL="all";
   setSeg("residencial");
   $("pv").innerHTML='<div class="ph">Clique em “Gerar imagem” no resumo ao lado.</div>';
   $("dl").disabled=$("cp").disabled=$("dl2").disabled=true;$("outMsg").textContent="";
